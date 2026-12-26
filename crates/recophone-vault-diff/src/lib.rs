@@ -148,6 +148,7 @@ pub fn discover_local_vaults(extra_roots: &[PathBuf]) -> Vec<DiscoveredVault> {
 pub fn is_vault_directory(dir: &Path) -> bool {
     dir.join("Manifest.plist").is_file()
         || dir.join("Manifest.db").is_file()
+        || dir.join("Manifest.mbdb").is_file()
         || dir.join("recophone_triage.json").is_file()
 }
 

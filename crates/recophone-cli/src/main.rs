@@ -5,11 +5,12 @@ use recophone_device::{
     list_connected_devices, pair_device,
 };
 use recophone_engine::{
-    ScanOptions, export_recovered_items, list_all_local_vaults, run_forensic_scan,
+    ExportOptions, ScanOptions, export_recovered_items_with_options, list_all_local_vaults,
+    run_forensic_scan,
 };
 use recophone_types::ProgressEvent;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, atomic::AtomicBool};
 
 #[derive(Parser)]
 #[command(
@@ -37,6 +38,9 @@ enum Commands {
         udid: Option<String>,
         #[arg(long, default_value_os_t = default_vaults_root())]
         out: PathBuf,
+        /// Include active Camera Roll (/DCIM) — off by default for fast triage
+        #[arg(long, default_value_t = false)]
+        include_dcim: bool,
     },
     /// Capture a full forensic USB logical snapshot (MobileBackup2) to freeze SQLite WAL/freelist & files
     Snapshot {
@@ -44,6 +48,9 @@ enum Commands {
         udid: Option<String>,
         #[arg(long, default_value_os_t = default_vaults_root())]
         out: PathBuf,
+        /// Temporarily encrypt unencrypted backups to unlock Call History & Safari History
+        #[arg(long, default_value_t = false)]
+        deep_logical: bool,
     },
     /// Run deep forensic recovery scan (SQLite WAL/freelist carving, .ZIP salvaging, trash, orphans, historical diff)
     Scan {
@@ -56,6 +63,9 @@ enum Commands {
         /// Show only deleted, carved, orphaned, or salvaged items (plus all .ZIP archives)
         #[arg(long, default_value_t = false)]
         deleted_only: bool,
+        /// Keep raw .HEIC/.ITHMB photos without converting to .JPG/.PNG on export
+        #[arg(long, default_value_t = false)]
+        no_convert_heic: bool,
         /// Optional folder to export recovered files, JSON manifest, and HTML report
         #[arg(long)]
         export_to: Option<PathBuf>,
@@ -131,24 +141,35 @@ async fn main() -> Result<()> {
                 dev.udid
             );
         }
-        Commands::Triage { udid, out } => {
+        Commands::Triage {
+            udid,
+            out,
+            include_dcim,
+        } => {
             let cb = Arc::new(|ev: ProgressEvent| {
                 println!("[{}] {}", ev.phase, ev.message);
             });
-            let dir = capture_afc_triage(udid.as_deref(), &out, cb).await?;
+            let cancel = Arc::new(AtomicBool::new(false));
+            let dir = capture_afc_triage(udid.as_deref(), &out, !include_dcim, cancel, cb).await?;
             println!("AFC triage dump saved to: {}", dir.display());
         }
-        Commands::Snapshot { udid, out } => {
+        Commands::Snapshot {
+            udid,
+            out,
+            deep_logical,
+        } => {
             let cb = Arc::new(|ev: ProgressEvent| {
                 println!("[{}] {}", ev.phase, ev.message);
             });
-            let dir = capture_usb_snapshot(udid.as_deref(), &out, cb).await?;
+            let cancel = Arc::new(AtomicBool::new(false));
+            let dir = capture_usb_snapshot(udid.as_deref(), &out, deep_logical, cancel, cb).await?;
             println!("Full USB forensic snapshot saved to: {}", dir.display());
         }
         Commands::Scan {
             vault,
             password,
             deleted_only,
+            no_convert_heic,
             export_to,
         } => {
             let opts = ScanOptions {
@@ -156,6 +177,7 @@ async fn main() -> Result<()> {
                 backup_password: password.clone(),
                 include_historical_diff: true,
                 include_active_items: !deleted_only,
+                cancel_flag: None,
             };
             let cb = Arc::new(|ev: ProgressEvent| {
                 println!("[{:>5.1}%] {}", ev.overall_percent.max(0.0), ev.message);
@@ -179,15 +201,29 @@ async fn main() -> Result<()> {
 
             if let Some(dest) = export_to {
                 println!("\nExporting {} items to {}...", catalog.items.len(), dest.display());
-                let rep = export_recovered_items(&catalog.items, &dest, password.as_deref())?;
+                let exp_opts = ExportOptions {
+                    password,
+                    convert_heic_to_jpg: !no_convert_heic,
+                };
+                let rep = export_recovered_items_with_options(&catalog.items, &dest, &exp_opts)?;
                 println!(
-                    "Export complete: {} files + {} records ({:.2} MB)\nReport  : {}\nManifest: {}",
+                    "Export complete: {} files + {} records + {} converted photos/thumbs ({:.2} MB)\nReport  : {}\nManifest: {}",
                     rep.exported_files_count,
                     rep.exported_records_count,
+                    rep.converted_photos_count,
                     rep.total_bytes_written as f64 / (1024.0 * 1024.0),
                     rep.html_report_path,
                     rep.manifest_json_path
                 );
+                if let Some(vcf) = &rep.vcf_path {
+                    println!("Contacts: {vcf}");
+                }
+                if let Some(ics) = &rep.ics_path {
+                    println!("Calendar: {ics}");
+                }
+                if let Some(chat) = &rep.chat_transcript_path {
+                    println!("Chats   : {chat}");
+                }
             }
         }
     }

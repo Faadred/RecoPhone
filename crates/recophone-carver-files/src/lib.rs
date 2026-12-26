@@ -328,15 +328,41 @@ pub fn classify_file_bytes(prefix: &[u8], relative_path: &str) -> Option<FileCla
             suggested_ext: "ithmb",
             is_zip_container: false,
         }),
-        "heic" | "jpg" | "jpeg" | "png" | "gif" | "webp" | "dng" | "tif" | "tiff" => {
-            Some(FileClassification {
-                category: DataCategory::Photo,
-                mime_type: "image/jpeg".into(),
-                magic_label: None,
-                suggested_ext: "jpg",
-                is_zip_container: false,
-            })
-        }
+        "heic" | "heif" => Some(FileClassification {
+            category: DataCategory::Photo,
+            mime_type: "image/heic".into(),
+            magic_label: None,
+            suggested_ext: "heic",
+            is_zip_container: false,
+        }),
+        "png" => Some(FileClassification {
+            category: DataCategory::Photo,
+            mime_type: "image/png".into(),
+            magic_label: None,
+            suggested_ext: "png",
+            is_zip_container: false,
+        }),
+        "gif" => Some(FileClassification {
+            category: DataCategory::Photo,
+            mime_type: "image/gif".into(),
+            magic_label: None,
+            suggested_ext: "gif",
+            is_zip_container: false,
+        }),
+        "webp" => Some(FileClassification {
+            category: DataCategory::Photo,
+            mime_type: "image/webp".into(),
+            magic_label: None,
+            suggested_ext: "webp",
+            is_zip_container: false,
+        }),
+        "jpg" | "jpeg" | "dng" | "tif" | "tiff" => Some(FileClassification {
+            category: DataCategory::Photo,
+            mime_type: "image/jpeg".into(),
+            magic_label: None,
+            suggested_ext: "jpg",
+            is_zip_container: false,
+        }),
         "mov" | "mp4" | "m4v" | "avi" | "mkv" => Some(FileClassification {
             category: DataCategory::Video,
             mime_type: "video/mp4".into(),
@@ -923,6 +949,10 @@ pub fn read_recovered_blob_bytes(item: &RecoveredItem, password: Option<&str>) -
         .with_context(|| format!("Failed to read blob file {blob_path}"))?;
 
     if *is_encrypted {
+        let effective_pw = recophone_manifest::resolve_effective_vault_password(
+            std::path::Path::new(vault_path),
+            password,
+        );
         let wk_hex = wrapped_key_hex
             .as_deref()
             .context("Encrypted blob is missing wrapped per-file key")?;
@@ -930,7 +960,7 @@ pub fn read_recovered_blob_bytes(item: &RecoveredItem, password: Option<&str>) -
         let manifest_plist = std::path::Path::new(vault_path).join("Manifest.plist");
         let mut bag = recophone_manifest::index_vault_readonly(
             std::path::Path::new(vault_path),
-            password,
+            effective_pw.as_deref(),
         )
         .ok()
         .and_then(|v| v.keybag)
@@ -942,7 +972,9 @@ pub fn read_recovered_blob_bytes(item: &RecoveredItem, password: Option<&str>) -
         .context("Could not load BackupKeyBag from Manifest.plist")?;
 
         if !bag.is_unlocked() {
-            let pw = password.context("Backup password is required to decrypt this file")?;
+            let pw = effective_pw
+                .as_deref()
+                .context("Backup password is required to decrypt this file")?;
             bag.unlock(pw)?;
         }
         return bag.decrypt_file_blob(
@@ -958,6 +990,277 @@ pub fn read_recovered_blob_bytes(item: &RecoveredItem, password: Option<&str>) -
     }
 
     Ok(raw)
+}
+
+/// Scans an HEIC/HEIF container for the largest embedded JPEG preview stream (`FF D8 FF` .. `FF D9`).
+/// Used as a pure-Rust fallback when Windows HEIF Video/Image Extensions are not installed.
+pub fn extract_embedded_jpeg_from_heic(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut best: Option<Vec<u8>> = None;
+    let mut i = 0usize;
+    while i + 4 < bytes.len() {
+        if bytes[i] == 0xFF
+            && bytes[i + 1] == 0xD8
+            && bytes[i + 2] == 0xFF
+            && matches!(bytes[i + 3], 0xE0 | 0xE1 | 0xDB | 0xEE)
+        {
+            let start = i;
+            let mut j = i + 4;
+            while j + 1 < bytes.len() {
+                if bytes[j] == 0xFF && bytes[j + 1] == 0xD9 {
+                    let end = j + 2;
+                    let len = end - start;
+                    if len >= 512 && best.as_ref().map(|b| len > b.len()).unwrap_or(true) {
+                        best = Some(bytes[start..end].to_vec());
+                    }
+                    i = end;
+                    break;
+                }
+                j += 1;
+            }
+            if j + 1 >= bytes.len() {
+                break;
+            }
+            continue;
+        }
+        i += 1;
+    }
+    best
+}
+
+fn encode_rgb8_as_png(width: u32, height: u32, rgb: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().ok()?;
+        writer.write_image_data(rgb).ok()?;
+    }
+    Some(out)
+}
+
+#[derive(Clone, Copy)]
+enum IthmbFormat {
+    Rgb565,
+    Bgra8888,
+}
+
+fn detect_ithmb_geometry(bytes: &[u8], file_hint: &str) -> Option<(usize, usize, IthmbFormat)> {
+    const COMMON_DIMS: &[(usize, usize)] = &[
+        (336, 336),
+        (320, 320),
+        (256, 256),
+        (240, 240),
+        (160, 160),
+        (158, 158),
+        (120, 120),
+        (75, 75),
+        (64, 64),
+        (32, 32),
+    ];
+
+    let hint_lower = file_hint.to_ascii_lowercase();
+    let mut candidates: Vec<(usize, usize)> = COMMON_DIMS.to_vec();
+    // Prefer geometry mentioned in filename/hint (e.g. `3303.ithmb` or `160x160`)
+    if let Some((a, b)) = hint_lower.split_once('x') {
+        let w_digits: String = a.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<String>().chars().rev().collect();
+        let h_digits: String = b.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let (Ok(w), Ok(h)) = (w_digits.parse::<usize>(), h_digits.parse::<usize>()) {
+            if (16..=1024).contains(&w) && (16..=1024).contains(&h) {
+                candidates.insert(0, (w, h));
+            }
+        }
+    }
+
+    for &(w, h) in &candidates {
+        let slot_565 = w * h * 2;
+        if bytes.len() >= slot_565 && bytes.len() % slot_565 == 0 {
+            return Some((w, h, IthmbFormat::Rgb565));
+        }
+        let slot_bgra = w * h * 4;
+        if bytes.len() >= slot_bgra && bytes.len() % slot_bgra == 0 {
+            return Some((w, h, IthmbFormat::Bgra8888));
+        }
+    }
+
+    // Check relaxed match when trailing padding exists
+    for &(w, h) in &candidates {
+        let slot_565 = w * h * 2;
+        if bytes.len() >= slot_565 && bytes.len() >= 1024 {
+            return Some((w, h, IthmbFormat::Rgb565));
+        }
+    }
+    None
+}
+
+fn decode_ithmb_slot_rgb8(slot: &[u8], w: usize, h: usize, fmt: IthmbFormat) -> Option<Vec<u8>> {
+    let mut non_zero = false;
+    let mut non_ff = false;
+    for &b in slot.iter().step_by(7) {
+        if b != 0 {
+            non_zero = true;
+        }
+        if b != 0xFF {
+            non_ff = true;
+        }
+        if non_zero && non_ff {
+            break;
+        }
+    }
+    if !non_zero || !non_ff {
+        return None;
+    }
+
+    let mut rgb = vec![0u8; w * h * 3];
+    match fmt {
+        IthmbFormat::Rgb565 => {
+            for i in 0..(w * h) {
+                let lo = slot[i * 2] as u16;
+                let hi = slot[i * 2 + 1] as u16;
+                let px = lo | (hi << 8);
+                let r5 = ((px >> 11) & 0x1F) as u8;
+                let g6 = ((px >> 5) & 0x3F) as u8;
+                let b5 = (px & 0x1F) as u8;
+                rgb[i * 3] = (r5 << 3) | (r5 >> 2);
+                rgb[i * 3 + 1] = (g6 << 2) | (g6 >> 4);
+                rgb[i * 3 + 2] = (b5 << 3) | (b5 >> 2);
+            }
+        }
+        IthmbFormat::Bgra8888 => {
+            for i in 0..(w * h) {
+                rgb[i * 3] = slot[i * 4 + 2];
+                rgb[i * 3 + 1] = slot[i * 4 + 1];
+                rgb[i * 3 + 2] = slot[i * 4];
+            }
+        }
+    }
+    Some(rgb)
+}
+
+fn decode_ithmb_raw_rgb_frames(
+    bytes: &[u8],
+    file_hint: &str,
+    max_frames: usize,
+) -> Option<(usize, usize, Vec<Vec<u8>>)> {
+    let (w, h, fmt) = detect_ithmb_geometry(bytes, file_hint)?;
+    let bpp = match fmt {
+        IthmbFormat::Rgb565 => 2,
+        IthmbFormat::Bgra8888 => 4,
+    };
+    let slot_size = w * h * bpp;
+    let total_slots = bytes.len() / slot_size;
+    let mut frames = Vec::new();
+    for s in 0..total_slots {
+        if frames.len() >= max_frames {
+            break;
+        }
+        let start = s * slot_size;
+        if let Some(rgb) = decode_ithmb_slot_rgb8(&bytes[start..start + slot_size], w, h, fmt) {
+            frames.push(rgb);
+        }
+    }
+    if frames.is_empty() {
+        return None;
+    }
+    Some((w, h, frames))
+}
+
+/// Decodes frames from an Apple `.ithmb` thumbnail pack into standalone PNG byte buffers.
+/// Checks embedded JPEG/PNG streams first, then falls back to RGB565 / BGRA8888 slot unpacking.
+pub fn decode_ithmb_frames_as_png(bytes: &[u8], file_hint: &str, max_frames: usize) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+
+    // 1. Check embedded PNGs
+    let mut i = 0usize;
+    while i + 8 < bytes.len() && out.len() < max_frames {
+        if bytes[i..].starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+            if let Some(rel_end) = bytes[i..].windows(8).position(|w| w == b"IEND\xAE\x42\x60\x82") {
+                let end = i + rel_end + 8;
+                out.push(bytes[i..end].to_vec());
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if !out.is_empty() {
+        return out;
+    }
+
+    // 2. Check embedded JPEGs
+    let mut j = 0usize;
+    while j + 4 < bytes.len() && out.len() < max_frames {
+        if bytes[j] == 0xFF
+            && bytes[j + 1] == 0xD8
+            && bytes[j + 2] == 0xFF
+            && matches!(bytes[j + 3], 0xE0 | 0xE1 | 0xDB)
+        {
+            if let Some(rel_end) = bytes[j + 4..].windows(2).position(|w| w == [0xFF, 0xD9]) {
+                let end = j + 4 + rel_end + 2;
+                if end - j >= 512 {
+                    out.push(bytes[j..end].to_vec());
+                }
+                j = end;
+                continue;
+            }
+        }
+        j += 1;
+    }
+    if !out.is_empty() {
+        return out;
+    }
+
+    // 3. Unpack raw RGB565 / BGRA8888 thumbnail slots into PNG
+    if let Some((w, h, frames)) = decode_ithmb_raw_rgb_frames(bytes, file_hint, max_frames) {
+        for rgb in frames {
+            if let Some(png_bytes) = encode_rgb8_as_png(w as u32, h as u32, &rgb) {
+                out.push(png_bytes);
+            }
+        }
+    }
+
+    out
+}
+
+/// Renders up to 12 decoded `.ithmb` thumbnail frames into a single 4-column RGB8 contact sheet PNG
+/// so users can preview thumbnail packs immediately inside the UI.
+pub fn render_ithmb_contact_sheet_png(bytes: &[u8], file_hint: &str) -> Option<Vec<u8>> {
+    // If the file directly embeds a JPEG or PNG stream, return that first frame
+    let embedded = decode_ithmb_frames_as_png(bytes, file_hint, 1);
+    if let Some(first) = embedded.first() {
+        if first.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+            return Some(first.clone());
+        }
+    }
+
+    let (w, h, frames) = decode_ithmb_raw_rgb_frames(bytes, file_hint, 12)?;
+    let cols = frames.len().min(4);
+    let rows = (frames.len() + cols - 1) / cols;
+    let gap = 4usize;
+
+    let sheet_w = cols * w + (cols + 1) * gap;
+    let sheet_h = rows * h + (rows + 1) * gap;
+    // Dark slate background (#0b1222)
+    let mut canvas = vec![0u8; sheet_w * sheet_h * 3];
+    for px in canvas.chunks_exact_mut(3) {
+        px[0] = 0x0B;
+        px[1] = 0x12;
+        px[2] = 0x22;
+    }
+
+    for (idx, frame) in frames.iter().enumerate() {
+        let col = idx % cols;
+        let row = idx / cols;
+        let x0 = gap + col * (w + gap);
+        let y0 = gap + row * (h + gap);
+        for y in 0..h {
+            let src_off = y * w * 3;
+            let dst_off = ((y0 + y) * sheet_w + x0) * 3;
+            canvas[dst_off..dst_off + w * 3].copy_from_slice(&frame[src_off..src_off + w * 3]);
+        }
+    }
+
+    encode_rgb8_as_png(sheet_w as u32, sheet_h as u32, &canvas)
 }
 
 #[cfg(test)]
@@ -1008,5 +1311,30 @@ mod tests {
             extracted,
             b"my-recovered-iphone-13-pro-max-secret-content"
         );
+    }
+
+    #[test]
+    fn decodes_rgb565_ithmb_pack_into_valid_png() {
+        let w = 64usize;
+        let h = 64usize;
+        let mut ithmb = Vec::with_capacity(w * h * 2 * 2);
+        // Slot 0: solid cyan RGB565
+        let cyan: u16 = (0u16 << 11) | (63u16 << 5) | 31u16;
+        for _ in 0..(w * h) {
+            ithmb.extend_from_slice(&cyan.to_le_bytes());
+        }
+        // Slot 1: solid orange RGB565
+        let orange: u16 = (31u16 << 11) | (32u16 << 5) | 0u16;
+        for _ in 0..(w * h) {
+            ithmb.extend_from_slice(&orange.to_le_bytes());
+        }
+
+        let frames = decode_ithmb_frames_as_png(&ithmb, "64x64.ithmb", 10);
+        assert_eq!(frames.len(), 2);
+        assert!(frames[0].starts_with(&[0x89, 0x50, 0x4E, 0x47]));
+
+        let sheet = render_ithmb_contact_sheet_png(&ithmb, "64x64.ithmb")
+            .expect("should render contact sheet");
+        assert!(sheet.starts_with(&[0x89, 0x50, 0x4E, 0x47]));
     }
 }

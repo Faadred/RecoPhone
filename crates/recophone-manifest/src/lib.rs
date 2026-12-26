@@ -106,14 +106,47 @@ impl LoadedVaultVfs {
     }
 }
 
-/// Indexes a vault directory (MobileBackup2 snapshot, local iTunes/Apple Devices backup, iMazing version, or AFC triage dump)
+/// Resolves the backup password to use for a vault: explicit user-provided password first,
+/// otherwise checks `recophone_vault_meta.json` for an `auto_temp_password` recorded during
+/// Deep Logical+ temporary encryption capture.
+pub fn resolve_effective_vault_password(
+    vault_dir: &Path,
+    password: Option<&str>,
+) -> Option<String> {
+    if let Some(pw) = password {
+        if !pw.is_empty() {
+            return Some(pw.to_string());
+        }
+    }
+    let meta_path = vault_dir.join("recophone_vault_meta.json");
+    if meta_path.is_file() {
+        if let Ok(bytes) = std::fs::read(&meta_path) {
+            if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                if let Some(pw) = val.get("auto_temp_password").and_then(|v| v.as_str()) {
+                    if !pw.is_empty() {
+                        return Some(pw.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Indexes a vault directory (MobileBackup2 snapshot, legacy iOS 5-9 Manifest.mbdb backup,
+/// local iTunes/Apple Devices backup, iMazing version, or AFC triage dump)
 /// without writing a single byte inside `vault_dir`.
 pub fn index_vault_readonly(vault_dir: &Path, password: Option<&str>) -> Result<LoadedVaultVfs> {
-    // Case 1: AFC Triage Dump (`recophone_triage.json` or `MediaDomain` folder without `Manifest.db`)
+    let effective_pw = resolve_effective_vault_password(vault_dir, password);
+    let pw_ref = effective_pw.as_deref();
+
+    // Case 1: AFC Triage Dump (`recophone_triage.json` or `MediaDomain` folder without `Manifest.db`/`Manifest.mbdb`)
     let manifest_db_path = vault_dir.join("Manifest.db");
+    let manifest_mbdb_path = vault_dir.join("Manifest.mbdb");
     let manifest_plist_path = vault_dir.join("Manifest.plist");
 
     if !manifest_db_path.exists()
+        && !manifest_mbdb_path.exists()
         && (vault_dir.join("recophone_triage.json").exists()
             || vault_dir.join("MediaDomain").exists()
             || vault_dir.join("Status.plist").exists())
@@ -121,9 +154,29 @@ pub fn index_vault_readonly(vault_dir: &Path, password: Option<&str>) -> Result<
         return index_afc_triage_vault(vault_dir);
     }
 
+    // Case 2: Legacy iOS 5-9 binary `Manifest.mbdb` backup
+    if !manifest_db_path.exists() && manifest_mbdb_path.exists() {
+        let mut keybag = if manifest_plist_path.exists() {
+            BackupKeybag::from_manifest_plist(&manifest_plist_path)?
+        } else {
+            None
+        };
+        let is_encrypted = keybag.is_some();
+        if let (Some(bag), Some(pw)) = (keybag.as_mut(), pw_ref) {
+            let _ = bag.unlock(pw);
+        }
+        let entries = read_manifest_mbdb_readonly(&manifest_mbdb_path, vault_dir)?;
+        return Ok(LoadedVaultVfs {
+            vault_dir: vault_dir.to_path_buf(),
+            is_encrypted,
+            keybag,
+            entries,
+        });
+    }
+
     if !manifest_db_path.exists() {
         bail!(
-            "Vault at {} does not contain Manifest.db or AFC triage structure",
+            "Vault at {} does not contain Manifest.db, Manifest.mbdb, or AFC triage structure",
             vault_dir.display()
         );
     }
@@ -145,7 +198,7 @@ pub fn index_vault_readonly(vault_dir: &Path, password: Option<&str>) -> Result<
         let bag = keybag
             .as_mut()
             .context("Manifest.db is encrypted, but Manifest.plist has no BackupKeyBag")?;
-        let pw = password.ok_or(BackupCryptoError::PasswordRequired)?;
+        let pw = pw_ref.ok_or(BackupCryptoError::PasswordRequired)?;
         bag.unlock(pw)?;
 
         let enc_bytes = std::fs::read(&manifest_db_path)?;
@@ -159,7 +212,7 @@ pub fn index_vault_readonly(vault_dir: &Path, password: Option<&str>) -> Result<
         temp_decrypted_db = Some(tmp_path.clone());
         tmp_path
     } else {
-        if let (Some(bag), Some(pw)) = (keybag.as_mut(), password) {
+        if let (Some(bag), Some(pw)) = (keybag.as_mut(), pw_ref) {
             let _ = bag.unlock(pw);
         }
         manifest_db_path.clone()
@@ -419,4 +472,162 @@ fn index_afc_triage_vault(vault_dir: &Path) -> Result<LoadedVaultVfs> {
         keybag: None,
         entries,
     })
+}
+
+fn read_mbdb_field(data: &[u8], pos: &mut usize) -> Result<Option<Vec<u8>>> {
+    if *pos + 2 > data.len() {
+        bail!("Unexpected EOF reading Manifest.mbdb length");
+    }
+    let len = u16::from_be_bytes([data[*pos], data[*pos + 1]]);
+    *pos += 2;
+    if len == 0xFFFF {
+        return Ok(None);
+    }
+    let end = *pos + len as usize;
+    if end > data.len() {
+        bail!("Unexpected EOF reading Manifest.mbdb field");
+    }
+    let out = data[*pos..end].to_vec();
+    *pos = end;
+    Ok(Some(out))
+}
+
+fn read_mbdb_string(data: &[u8], pos: &mut usize) -> Result<String> {
+    Ok(read_mbdb_field(data, pos)?
+        .map(|b| String::from_utf8_lossy(&b).to_string())
+        .unwrap_or_default())
+}
+
+/// Pure-Rust parser for legacy iOS 5-9 binary `Manifest.mbdb` backup manifests.
+fn read_manifest_mbdb_readonly(mbdb_path: &Path, vault_dir: &Path) -> Result<Vec<VfsEntry>> {
+    use sha1::{Digest, Sha1};
+
+    let data = std::fs::read(mbdb_path)
+        .with_context(|| format!("Failed reading Manifest.mbdb at {}", mbdb_path.display()))?;
+    if data.len() < 6 || &data[0..6] != b"mbdb\x05\x00" {
+        bail!("Invalid Manifest.mbdb header at {}", mbdb_path.display());
+    }
+
+    let mut pos = 6usize;
+    let mut entries = Vec::new();
+
+    while pos < data.len() {
+        let domain = read_mbdb_string(&data, &mut pos)?;
+        let relative_path = read_mbdb_string(&data, &mut pos)?;
+        let _link_target = read_mbdb_field(&data, &mut pos)?;
+        let digest = read_mbdb_field(&data, &mut pos)?;
+        let wrapped_encryption_key = read_mbdb_field(&data, &mut pos)?;
+
+        if pos + 40 > data.len() {
+            bail!("Unexpected EOF reading Manifest.mbdb record trailer");
+        }
+        let mode = u16::from_be_bytes([data[pos], data[pos + 1]]);
+        let _inode = u64::from_be_bytes(data[pos + 2..pos + 10].try_into().unwrap());
+        let _uid = u32::from_be_bytes(data[pos + 10..pos + 14].try_into().unwrap());
+        let _gid = u32::from_be_bytes(data[pos + 14..pos + 18].try_into().unwrap());
+        let mtime = u32::from_be_bytes(data[pos + 18..pos + 22].try_into().unwrap()) as i64;
+        let _atime = u32::from_be_bytes(data[pos + 22..pos + 26].try_into().unwrap());
+        let ctime = u32::from_be_bytes(data[pos + 26..pos + 30].try_into().unwrap()) as i64;
+        let size = u64::from_be_bytes(data[pos + 30..pos + 38].try_into().unwrap());
+        let protection_class = data[pos + 38] as u32;
+        let num_props = data[pos + 39] as usize;
+        pos += 40;
+
+        for _ in 0..num_props {
+            let _prop_name = read_mbdb_field(&data, &mut pos)?;
+            let _prop_val = read_mbdb_field(&data, &mut pos)?;
+        }
+
+        // Skip pure directory entries (`S_IFDIR = 0x4000`)
+        if (mode & 0xF000) == 0x4000 {
+            continue;
+        }
+
+        let key_str = format!("{domain}-{relative_path}");
+        let file_id = hex::encode(Sha1::digest(key_str.as_bytes()));
+        let disk_blob_path = resolve_blob_path(vault_dir, &file_id);
+        let exists_on_disk = disk_blob_path.is_file();
+        let effective_size = if size > 0 {
+            size
+        } else if exists_on_disk {
+            std::fs::metadata(&disk_blob_path)
+                .map(|m| m.len())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+
+        entries.push(VfsEntry {
+            file_id,
+            domain,
+            relative_path,
+            flags: if (mode & 0xF000) == 0xA000 { 4 } else { 1 },
+            size: effective_size,
+            mtime: if mtime > 0 { Some(mtime) } else { None },
+            birthtime: if ctime > 0 { Some(ctime) } else { None },
+            protection_class: Some(protection_class),
+            wrapped_encryption_key,
+            digest,
+            disk_blob_path,
+            exists_on_disk,
+        });
+    }
+
+    Ok(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha1::{Digest, Sha1};
+
+    fn push_mbdb_str(buf: &mut Vec<u8>, s: Option<&str>) {
+        match s {
+            None => buf.extend_from_slice(&0xFFFFu16.to_be_bytes()),
+            Some(val) => {
+                buf.extend_from_slice(&(val.len() as u16).to_be_bytes());
+                buf.extend_from_slice(val.as_bytes());
+            }
+        }
+    }
+
+    #[test]
+    fn indexes_legacy_ios_manifest_mbdb_and_reads_flat_blob() {
+        let dir = std::env::temp_dir().join(format!("recophone_mbdb_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let domain = "HomeDomain";
+        let rel_path = "Library/Notes/legacy.txt";
+        let payload = b"Legacy iOS 9 MBDB recovered note!";
+        let file_id = hex::encode(Sha1::digest(format!("{domain}-{rel_path}").as_bytes()));
+        std::fs::write(dir.join(&file_id), payload).unwrap();
+
+        let mut mbdb = Vec::new();
+        mbdb.extend_from_slice(b"mbdb\x05\x00");
+        push_mbdb_str(&mut mbdb, Some(domain));
+        push_mbdb_str(&mut mbdb, Some(rel_path));
+        push_mbdb_str(&mut mbdb, None); // link_target
+        push_mbdb_str(&mut mbdb, None); // digest
+        push_mbdb_str(&mut mbdb, None); // encryption_key
+        mbdb.extend_from_slice(&0x81A4u16.to_be_bytes()); // regular file mode
+        mbdb.extend_from_slice(&42u64.to_be_bytes()); // inode
+        mbdb.extend_from_slice(&501u32.to_be_bytes()); // uid
+        mbdb.extend_from_slice(&501u32.to_be_bytes()); // gid
+        mbdb.extend_from_slice(&1_700_000_000u32.to_be_bytes()); // mtime
+        mbdb.extend_from_slice(&1_700_000_000u32.to_be_bytes()); // atime
+        mbdb.extend_from_slice(&1_700_000_000u32.to_be_bytes()); // ctime
+        mbdb.extend_from_slice(&(payload.len() as u64).to_be_bytes()); // size
+        mbdb.push(4); // protection class
+        mbdb.push(0); // num_props
+        std::fs::write(dir.join("Manifest.mbdb"), &mbdb).unwrap();
+
+        let vfs = index_vault_readonly(&dir, None).expect("parse Manifest.mbdb");
+        assert_eq!(vfs.entries.len(), 1);
+        assert_eq!(vfs.entries[0].file_id, file_id);
+        let read_back = vfs.read_entry_bytes(&vfs.entries[0]).unwrap();
+        assert_eq!(read_back, payload);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

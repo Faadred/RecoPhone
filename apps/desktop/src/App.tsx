@@ -25,6 +25,7 @@ import {
   ShieldAlert,
   Smartphone,
   Sparkles,
+  Square,
   StickyNote,
   Trash2,
   Usb,
@@ -200,7 +201,13 @@ export function App() {
   const [vaults, setVaults] = useState<DiscoveredVault[]>([]);
   const [selectedVaultPaths, setSelectedVaultPaths] = useState<Set<string>>(new Set());
   const [snapshotOutRoot, setSnapshotOutRoot] = useState<string>("");
+  const [freeDiskBytes, setFreeDiskBytes] = useState<number>(0);
   const [backupPassword, setBackupPassword] = useState<string>("");
+
+  const [skipDcim, setSkipDcim] = useState<boolean>(true);
+  const [deepLogical, setDeepLogical] = useState<boolean>(false);
+  const [convertHeic, setConvertHeic] = useState<boolean>(true);
+  const [vaultPendingDelete, setVaultPendingDelete] = useState<DiscoveredVault | null>(null);
 
   const [deletedOnly, setDeletedOnly] = useState<boolean>(false);
   const [includeHistoricalDiff, setIncludeHistoricalDiff] = useState<boolean>(true);
@@ -240,6 +247,7 @@ export function App() {
       if (e.key === "Escape") {
         setExpandedPreview(false);
         setShowInstructions(false);
+        setVaultPendingDelete(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -273,7 +281,10 @@ export function App() {
         setCleanDemo(true);
         setLangMode("bi");
       }
-      if (initial && res.default_vaults_root) {
+      if (typeof res.free_disk_bytes === "number") {
+        setFreeDiskBytes(res.free_disk_bytes);
+      }
+      if (initial && res.default_vaults_root && !res.clean_demo) {
         setSnapshotOutRoot(res.default_vaults_root);
       }
       if (initial && res.vaults.length > 0 && selectedVaultPaths.size === 0) {
@@ -301,6 +312,60 @@ export function App() {
     }
   }
 
+  async function handleChooseSaveFolder() {
+    const picked = await open({
+      directory: true,
+      multiple: false,
+      title: "Select Folder / Drive to Save USB Snapshots",
+    });
+    if (typeof picked === "string" && picked.trim().length > 0) {
+      setSnapshotOutRoot(picked);
+      try {
+        const freeBytes = await invoke<number>("cmd_set_output_root", {
+          folderPath: picked,
+        });
+        setFreeDiskBytes(freeBytes);
+      } catch (err) {
+        setBanner({ kind: "error", text: String(err) });
+      }
+    }
+  }
+
+  async function handleCancelOperation() {
+    try {
+      await invoke("cmd_cancel_operation");
+    } catch (err) {
+      setBanner({ kind: "error", text: String(err) });
+    }
+  }
+
+  async function handleConfirmDeleteVault() {
+    if (!vaultPendingDelete) return;
+    const target = vaultPendingDelete;
+    setVaultPendingDelete(null);
+    setBusy(true);
+    try {
+      await invoke("cmd_delete_vault_from_disk", { vaultPath: target.path });
+      const norm = target.path.toLowerCase();
+      setVaults((prev) => prev.filter((v) => v.path.toLowerCase() !== norm));
+      setSelectedVaultPaths((prev) => {
+        const next = new Set(prev);
+        for (const p of Array.from(next)) {
+          if (p.toLowerCase() === norm) next.delete(p);
+        }
+        return next;
+      });
+      setBanner({
+        kind: "success",
+        text: `Deleted temporary snapshot folder from disk: ${target.path}`,
+      });
+    } catch (err) {
+      setBanner({ kind: "error", text: String(err) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleCaptureTriage() {
     setBusy(true);
     setBanner(null);
@@ -309,6 +374,7 @@ export function App() {
       const savedPath = await invoke<string>("cmd_capture_triage", {
         udid: targetUdid,
         outputRoot: snapshotOutRoot,
+        skipDcim,
       });
       setBanner({
         kind: "success",
@@ -333,6 +399,7 @@ export function App() {
       const savedPath = await invoke<string>("cmd_capture_snapshot", {
         udid: targetUdid,
         outputRoot: snapshotOutRoot,
+        enableDeepLogical: deepLogical,
       });
       setBanner({
         kind: "success",
@@ -569,10 +636,19 @@ export function App() {
         itemIds: itemsToExport.map((i) => i.id),
         destinationDir: dest,
         password: backupPassword.trim() ? backupPassword.trim() : null,
+        convertHeicToJpg: convertHeic,
       });
+      const extras: string[] = [];
+      if (rep.converted_photos_count > 0) {
+        extras.push(`${rep.converted_photos_count} converted photos/thumbs`);
+      }
+      if (rep.vcf_path) extras.push("Contacts_Recovered.vcf");
+      if (rep.ics_path) extras.push("Calendar_Recovered.ics");
+      if (rep.chat_transcript_path) extras.push("Chats_Transcript.html");
+      const extraSuffix = extras.length > 0 ? ` • Also generated: ${extras.join(", ")}` : "";
       setBanner({
         kind: "success",
-        text: `Exported ${rep.exported_files_count} files + ${rep.exported_records_count} carved DB records (${formatBytes(rep.total_bytes_written)}) to ${rep.destination_dir}`,
+        text: `Exported ${rep.exported_files_count} files + ${rep.exported_records_count} carved DB records (${formatBytes(rep.total_bytes_written)}) to ${rep.destination_dir}${extraSuffix}`,
       });
     } catch (err) {
       setBanner({ kind: "error", text: String(err) });
@@ -783,6 +859,15 @@ export function App() {
               <BiLabel text={UI_TEXT.scanVaults} mode={langMode} />
             </button>
           </HintTooltip>
+
+          {busy && (
+            <HintTooltip tip={TOOLTIPS.stopOperation} langMode={langMode}>
+              <button className="btn btn-danger btn-tight" onClick={handleCancelOperation}>
+                <Square size={13} />
+                <BiLabel text={UI_TEXT.stopBtn} mode={langMode} />
+              </button>
+            </HintTooltip>
+          )}
         </div>
       </header>
 
@@ -883,6 +968,64 @@ export function App() {
             )}
           </div>
 
+          {/* Snapshot Save Folder & USB Capture Options */}
+          <div>
+            <div className="section-title">
+              <BiLabel text={UI_TEXT.saveFolderTitle} mode={langMode} />
+              <HintTooltip tip={TOOLTIPS.saveFolderChange} langMode={langMode}>
+                <button className="btn btn-sm" onClick={handleChooseSaveFolder}>
+                  <FolderPlus size={12} />
+                  <BiLabel text={UI_TEXT.changeFolder} mode={langMode} inline />
+                </button>
+              </HintTooltip>
+            </div>
+            <div className="save-root-card">
+              <div className="save-root-path">
+                {cleanDemo || !snapshotOutRoot
+                  ? "<USERPROFILE>\\RecoPhone-Vaults"
+                  : snapshotOutRoot}
+              </div>
+              {!cleanDemo && freeDiskBytes > 0 && (
+                <div className="free-space-pill">
+                  <HardDrive size={12} />
+                  <span>
+                    {formatBi(UI_TEXT.freeSpace, langMode)}: {formatBytes(freeDiskBytes)}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <HintTooltip
+              tip={TOOLTIPS.skipDcim}
+              langMode={langMode}
+              className="hint-trigger-block"
+            >
+              <label className="toggle-row" style={{ marginTop: "0.45rem", width: "100%" }}>
+                <input
+                  type="checkbox"
+                  checked={skipDcim}
+                  onChange={(e) => setSkipDcim(e.target.checked)}
+                />
+                <BiLabel text={UI_TEXT.skipDcimToggle} mode={langMode} />
+              </label>
+            </HintTooltip>
+
+            <HintTooltip
+              tip={TOOLTIPS.deepLogical}
+              langMode={langMode}
+              className="hint-trigger-block"
+            >
+              <label className="toggle-row" style={{ width: "100%" }}>
+                <input
+                  type="checkbox"
+                  checked={deepLogical}
+                  onChange={(e) => setDeepLogical(e.target.checked)}
+                />
+                <BiLabel text={UI_TEXT.deepLogicalToggle} mode={langMode} />
+              </label>
+            </HintTooltip>
+          </div>
+
           {/* Vaults & Snapshots */}
           <div>
             <div className="section-title">
@@ -948,16 +1091,34 @@ export function App() {
                             {v.friendly_model ?? "iOS Device"} {v.is_encrypted ? "🔒" : ""}
                           </span>
                         </div>
-                        <HintTooltip tip={TOOLTIPS.removeVault} langMode={langMode}>
-                          <button
-                            type="button"
-                            className="vault-remove-btn"
-                            aria-label="Remove folder from list"
-                            onClick={(e) => handleRemoveVault(v.path, e)}
-                          >
-                            <X size={13} />
-                          </button>
-                        </HintTooltip>
+                        <div className="vault-card-actions">
+                          {(v.source_kind === "live_usb_snapshot" ||
+                            v.source_kind === "afc_triage_dump") && (
+                            <HintTooltip tip={TOOLTIPS.deleteVaultDisk} langMode={langMode}>
+                              <button
+                                type="button"
+                                className="vault-remove-btn"
+                                aria-label="Delete snapshot from disk"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setVaultPendingDelete(v);
+                                }}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </HintTooltip>
+                          )}
+                          <HintTooltip tip={TOOLTIPS.removeVault} langMode={langMode}>
+                            <button
+                              type="button"
+                              className="vault-remove-btn"
+                              aria-label="Remove folder from list"
+                              onClick={(e) => handleRemoveVault(v.path, e)}
+                            >
+                              <X size={13} />
+                            </button>
+                          </HintTooltip>
+                        </div>
                       </div>
                       <div className="vault-meta">
                         {v.device_name ?? v.udid} • iOS {v.ios_version ?? "?"} •{" "}
@@ -1024,6 +1185,21 @@ export function App() {
                   onChange={(e) => setIncludeHistoricalDiff(e.target.checked)}
                 />
                 <BiLabel text={UI_TEXT.historicalDiffToggle} mode={langMode} />
+              </label>
+            </HintTooltip>
+
+            <HintTooltip
+              tip={TOOLTIPS.convertHeic}
+              langMode={langMode}
+              className="hint-trigger-block"
+            >
+              <label className="toggle-row" style={{ width: "100%" }}>
+                <input
+                  type="checkbox"
+                  checked={convertHeic}
+                  onChange={(e) => setConvertHeic(e.target.checked)}
+                />
+                <BiLabel text={UI_TEXT.convertHeicToggle} mode={langMode} />
               </label>
             </HintTooltip>
           </div>
@@ -1493,6 +1669,46 @@ export function App() {
                     الآيفون ويعمل بدون إنترنت بالكامل.
                   </div>
                 )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Vault from Disk Confirmation Modal */}
+      {vaultPendingDelete && (
+        <div className="modal-overlay" onClick={() => setVaultPendingDelete(null)}>
+          <div
+            className="modal-dialog"
+            style={{ width: "min(540px, 92vw)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Trash2 size={18} color="#fb7185" />
+                <h2 style={{ fontSize: "0.96rem" }}>
+                  <BiLabel text={UI_TEXT.deleteVaultTitle} mode={langMode} inline />
+                </h2>
+              </div>
+              <button className="btn btn-sm" onClick={() => setVaultPendingDelete(null)}>
+                <X size={14} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div style={{ fontSize: "0.8rem", color: "#cbd5e1", lineHeight: 1.5 }}>
+                <BiLabel text={UI_TEXT.deleteVaultWarning} mode={langMode} />
+              </div>
+              <div className="save-root-card">
+                <div className="save-root-path">{vaultPendingDelete.path}</div>
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                <button className="btn btn-sm" onClick={() => setVaultPendingDelete(null)}>
+                  <BiLabel text={UI_TEXT.cancelBtn} mode={langMode} inline />
+                </button>
+                <button className="btn btn-danger btn-sm" onClick={handleConfirmDeleteVault}>
+                  <Trash2 size={13} />
+                  <BiLabel text={UI_TEXT.confirmDelete} mode={langMode} inline />
+                </button>
               </div>
             </div>
           </div>

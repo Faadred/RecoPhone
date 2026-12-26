@@ -2,11 +2,11 @@
 
 use recophone_device::{
     capture_afc_triage, capture_usb_snapshot, check_muxer_status, default_vaults_root,
-    list_connected_devices, pair_device,
+    delete_recophone_vault_dir, list_connected_devices, pair_device, query_free_disk_space,
 };
 use recophone_engine::{
-    ItemPreviewData, ScanOptions, export_recovered_items, export_single_zip_member,
-    generate_item_preview, list_all_local_vaults, run_forensic_scan,
+    ExportOptions, ItemPreviewData, ScanOptions, export_recovered_items_with_options,
+    export_single_zip_member, generate_item_preview, list_all_local_vaults, run_forensic_scan,
 };
 use recophone_types::{
     ConnectedDevice, DiscoveredVault, ExportReport, ProgressEvent, RecoveredItem, ScanCatalog,
@@ -16,7 +16,10 @@ use recophone_vault_diff::{discover_local_vaults, inspect_vault_metadata};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use tauri::{AppHandle, Emitter, State};
 
 #[derive(Default)]
@@ -24,6 +27,21 @@ struct AppState {
     items_by_id: Mutex<HashMap<String, RecoveredItem>>,
     custom_roots: Mutex<Vec<PathBuf>>,
     excluded_paths: Mutex<HashSet<String>>,
+    active_cancel: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+fn start_cancel_token(state: &State<'_, AppState>) -> Arc<AtomicBool> {
+    let token = Arc::new(AtomicBool::new(false));
+    if let Ok(mut guard) = state.active_cancel.lock() {
+        *guard = Some(token.clone());
+    }
+    token
+}
+
+fn clear_cancel_token(state: &State<'_, AppState>) {
+    if let Ok(mut guard) = state.active_cancel.lock() {
+        *guard = None;
+    }
 }
 
 #[derive(Serialize)]
@@ -32,6 +50,7 @@ struct SystemStatusResponse {
     devices: Vec<ConnectedDevice>,
     vaults: Vec<DiscoveredVault>,
     default_vaults_root: String,
+    free_disk_bytes: u64,
     clean_demo: bool,
 }
 
@@ -78,13 +97,41 @@ async fn cmd_check_status(
             .collect()
     };
 
+    let default_root = default_vaults_root();
+    let free_disk_bytes = if clean_demo {
+        0
+    } else {
+        query_free_disk_space(&default_root)
+    };
+
     Ok(SystemStatusResponse {
         muxer,
         devices,
         vaults,
-        default_vaults_root: default_vaults_root().to_string_lossy().to_string(),
+        default_vaults_root: default_root.to_string_lossy().to_string(),
+        free_disk_bytes,
         clean_demo,
     })
+}
+
+#[tauri::command]
+async fn cmd_set_output_root(folder_path: String) -> Result<u64, String> {
+    let pb = if folder_path.trim().is_empty() {
+        default_vaults_root()
+    } else {
+        PathBuf::from(&folder_path)
+    };
+    Ok(query_free_disk_space(&pb))
+}
+
+#[tauri::command]
+async fn cmd_cancel_operation(state: State<'_, AppState>) -> Result<(), String> {
+    if let Ok(guard) = state.active_cancel.lock() {
+        if let Some(ref flag) = *guard {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -130,10 +177,7 @@ async fn cmd_register_custom_vault(
 }
 
 #[tauri::command]
-async fn cmd_remove_vault(
-    state: State<'_, AppState>,
-    vault_path: String,
-) -> Result<(), String> {
+async fn cmd_remove_vault(state: State<'_, AppState>, vault_path: String) -> Result<(), String> {
     let norm = vault_path.trim().to_lowercase();
     if let Ok(mut guard) = state.custom_roots.lock() {
         guard.retain(|p| {
@@ -145,6 +189,30 @@ async fn cmd_remove_vault(
         if let Ok(mut excl) = state.excluded_paths.lock() {
             excl.insert(norm);
         }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn cmd_delete_vault_from_disk(
+    state: State<'_, AppState>,
+    vault_path: String,
+) -> Result<(), String> {
+    let pb = PathBuf::from(&vault_path);
+    tokio::task::spawn_blocking(move || delete_recophone_vault_dir(&pb))
+        .await
+        .map_err(|e| format!("Delete task failed: {e}"))?
+        .map_err(|e| e.to_string())?;
+
+    let norm = vault_path.trim().to_lowercase();
+    if let Ok(mut guard) = state.custom_roots.lock() {
+        guard.retain(|p| {
+            let ps = p.to_string_lossy().to_lowercase();
+            ps != norm && !norm.starts_with(&ps)
+        });
+    }
+    if let Ok(mut excl) = state.excluded_paths.lock() {
+        excl.remove(&norm);
     }
     Ok(())
 }
@@ -165,9 +233,12 @@ async fn cmd_restore_vaults(state: State<'_, AppState>) -> Result<Vec<Discovered
 #[tauri::command]
 async fn cmd_capture_triage(
     app: AppHandle,
+    state: State<'_, AppState>,
     udid: Option<String>,
     output_root: String,
+    skip_dcim: bool,
 ) -> Result<String, String> {
+    let cancel_flag = start_cancel_token(&state);
     let cb = Arc::new(move |ev: ProgressEvent| {
         let _ = app.emit("recophone-progress", ev);
     });
@@ -176,18 +247,21 @@ async fn cmd_capture_triage(
     } else {
         PathBuf::from(&output_root)
     };
-    let dir = capture_afc_triage(udid.as_deref(), &out_dir, cb)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(dir.to_string_lossy().to_string())
+    let res = capture_afc_triage(udid.as_deref(), &out_dir, skip_dcim, cancel_flag, cb).await;
+    clear_cancel_token(&state);
+    res.map(|dir| dir.to_string_lossy().to_string())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn cmd_capture_snapshot(
     app: AppHandle,
+    state: State<'_, AppState>,
     udid: Option<String>,
     output_root: String,
+    enable_deep_logical: bool,
 ) -> Result<String, String> {
+    let cancel_flag = start_cancel_token(&state);
     let cb = Arc::new(move |ev: ProgressEvent| {
         let _ = app.emit("recophone-progress", ev);
     });
@@ -196,10 +270,17 @@ async fn cmd_capture_snapshot(
     } else {
         PathBuf::from(&output_root)
     };
-    let dir = capture_usb_snapshot(udid.as_deref(), &out_dir, cb)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(dir.to_string_lossy().to_string())
+    let res = capture_usb_snapshot(
+        udid.as_deref(),
+        &out_dir,
+        enable_deep_logical,
+        cancel_flag,
+        cb,
+    )
+    .await;
+    clear_cancel_token(&state);
+    res.map(|dir| dir.to_string_lossy().to_string())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -211,21 +292,24 @@ async fn cmd_run_scan(
     include_historical_diff: bool,
     include_active_items: bool,
 ) -> Result<ScanCatalog, String> {
+    let cancel_flag = start_cancel_token(&state);
     let opts = ScanOptions {
         vault_paths: vault_paths.into_iter().map(PathBuf::from).collect(),
         backup_password: password,
         include_historical_diff,
         include_active_items,
+        cancel_flag: Some(cancel_flag),
     };
 
     let cb = Arc::new(move |ev: ProgressEvent| {
         let _ = app.emit("recophone-progress", ev);
     });
 
-    let catalog = tokio::task::spawn_blocking(move || run_forensic_scan(&opts, cb))
+    let res = tokio::task::spawn_blocking(move || run_forensic_scan(&opts, cb))
         .await
-        .map_err(|e| format!("Scan task join failed: {e}"))?
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("Scan task join failed: {e}"))?;
+    clear_cancel_token(&state);
+    let catalog = res.map_err(|e| e.to_string())?;
 
     if let Ok(mut map) = state.items_by_id.lock() {
         map.clear();
@@ -287,6 +371,7 @@ async fn cmd_export_items(
     item_ids: Vec<String>,
     destination_dir: String,
     password: Option<String>,
+    convert_heic_to_jpg: bool,
 ) -> Result<ExportReport, String> {
     let selected: Vec<RecoveredItem> = {
         let guard = state
@@ -299,8 +384,13 @@ async fn cmd_export_items(
             .collect()
     };
 
+    let opts = ExportOptions {
+        password,
+        convert_heic_to_jpg,
+    };
+
     tokio::task::spawn_blocking(move || {
-        export_recovered_items(&selected, Path::new(&destination_dir), password.as_deref())
+        export_recovered_items_with_options(&selected, Path::new(&destination_dir), &opts)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -313,9 +403,12 @@ fn main() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             cmd_check_status,
+            cmd_set_output_root,
+            cmd_cancel_operation,
             cmd_pair_device,
             cmd_register_custom_vault,
             cmd_remove_vault,
+            cmd_delete_vault_from_disk,
             cmd_restore_vaults,
             cmd_capture_triage,
             cmd_capture_snapshot,

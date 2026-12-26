@@ -22,7 +22,10 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tracing::{debug, info, warn};
@@ -53,6 +56,69 @@ pub fn default_vaults_root() -> PathBuf {
         return PathBuf::from(profile).join("RecoPhone-Vaults");
     }
     PathBuf::from("RecoPhone-Vaults")
+}
+
+/// Returns free disk space (in bytes) on the volume containing `path` (or its closest existing ancestor).
+pub fn query_free_disk_space(path: &Path) -> u64 {
+    let mut probe = path;
+    while !probe.exists() {
+        match probe.parent() {
+            Some(parent) => probe = parent,
+            None => return 0,
+        }
+    }
+    idevice::mobilebackup2::FsBackupDelegate.get_free_disk_space(probe)
+}
+
+/// Safely deletes a RecoPhone-created snapshot or triage vault directory from disk.
+/// Explicitly refuses to touch iTunes/Apple Devices `MobileSync` or `iMazing` backups.
+pub fn delete_recophone_vault_dir(vault_path: &Path) -> Result<()> {
+    if !vault_path.exists() {
+        bail!("Vault folder does not exist: {}", vault_path.display());
+    }
+    if !vault_path.is_dir() {
+        bail!("Vault path is not a directory: {}", vault_path.display());
+    }
+
+    let lower = vault_path.to_string_lossy().to_lowercase();
+    if lower.contains("mobilesync") || lower.contains("imazing") {
+        bail!(
+            "Safety block: refusing to delete an external iTunes/Apple Devices/iMazing backup folder."
+        );
+    }
+
+    let looks_like_recophone_vault = vault_path.join("recophone_triage.json").is_file()
+        || vault_path.join("recophone_vault_meta.json").is_file()
+        || lower.contains("usb-snapshot-")
+        || lower.contains("afc-triage-")
+        || lower.contains("recophone-vaults");
+
+    if !looks_like_recophone_vault {
+        bail!(
+            "Safety block: only RecoPhone-created snapshot/triage vaults can be deleted from disk."
+        );
+    }
+
+    std::fs::remove_dir_all(vault_path)
+        .with_context(|| format!("Failed deleting vault folder {}", vault_path.display()))?;
+
+    // If the parent was an empty `usb-snapshot-<timestamp>` wrapper directory, remove it cleanly too
+    if let Some(parent) = vault_path.parent() {
+        let pname = parent
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if pname.starts_with("usb-snapshot-") {
+            if let Ok(mut rd) = std::fs::read_dir(parent) {
+                if rd.next().is_none() {
+                    let _ = std::fs::remove_dir(parent);
+                }
+            }
+        }
+    }
+
+    Ok(())
 }
 
 /// Checks whether TCP `127.0.0.1:27015` (Windows usbmuxd) is listening.
@@ -494,9 +560,12 @@ impl BackupDelegate for ForensicFsDelegate {
 
 /// Performs a fast read-only AFC + HouseArrest triage pull before or independent of full MobileBackup2.
 /// Pulls accessible media thumbnails, mutations, Voice Memos, Downloads, and shared app `Documents` (including `.zip` archives!).
+/// When `skip_dcim` is `true`, skips `/DCIM` (the active Camera Roll) so triage finishes in seconds instead of copying tens of GBs.
 pub async fn capture_afc_triage(
     udid: Option<&str>,
     output_root: &Path,
+    skip_dcim: bool,
+    cancel_flag: Arc<AtomicBool>,
     on_progress: Arc<dyn Fn(ProgressEvent) + Send + Sync>,
 ) -> Result<PathBuf> {
     let devices = list_connected_devices().await?;
@@ -508,6 +577,10 @@ pub async fn capture_afc_triage(
             target.friendly_model,
             target.udid
         );
+    }
+
+    if cancel_flag.load(Ordering::Relaxed) {
+        bail!("Operation cancelled by user.");
     }
 
     let stamp = Utc::now().format("%Y%m%d-%H%M%S").to_string();
@@ -530,8 +603,9 @@ pub async fn capture_afc_triage(
         bytes_total: 0,
         overall_percent: 5.0,
         message: format!(
-            "Connected to {} AFC conduit — scanning media, thumbnails, recordings & downloads...",
-            target.friendly_model
+            "Connected to {} AFC conduit — scanning downloads, recordings, thumbnails & app documents{}...",
+            target.friendly_model,
+            if skip_dcim { " (skipping /DCIM)" } else { " (including /DCIM)" }
         ),
     });
 
@@ -540,63 +614,64 @@ pub async fn capture_afc_triage(
         .context("Failed to open AFC service on iPhone")?;
 
     let mut counters = TriageCounters::default();
-    let priority_afc_roots = [
+    let mut priority_afc_roots = vec![
         "/Downloads",
         "/Recordings",
         "/PhotoData/Mutations",
         "/PhotoData/Thumbnails",
-        "/DCIM",
         "/Books",
     ];
+    if !skip_dcim {
+        priority_afc_roots.push("/DCIM");
+    }
 
     let media_dest = triage_dir.join("MediaDomain");
     for remote_dir in priority_afc_roots {
-        let _ = pull_afc_tree_readonly(
+        if cancel_flag.load(Ordering::Relaxed) {
+            bail!("Operation cancelled by user.");
+        }
+        pull_afc_tree_readonly(
             &mut afc,
             remote_dir,
             &media_dest,
             0,
-            6,
+            16,
             &mut counters,
+            &cancel_flag,
             &on_progress,
         )
-        .await;
+        .await?;
     }
 
-    // Enumerate user apps with accessible Documents containers via HouseArrest (great for .zip files in VLC, Documents, iZip, Chrome, etc.)
+    // Enumerate ALL user apps with accessible Documents containers via HouseArrest (catches .zip files in LocalSend, VLC, Documents, iZip, Chrome, etc.)
     if let Ok(mut inst) = InstallationProxyClient::connect(&provider).await {
         if let Ok(apps) = inst.get_apps(Some("User"), None).await {
-            for (bundle_id, info) in apps {
-                let file_sharing = info
-                    .as_dictionary()
-                    .and_then(|d| d.get("UIFileSharingEnabled"))
-                    .and_then(|v| v.as_boolean())
-                    .unwrap_or(false);
-
-                // Attempt VendDocuments on file-sharing enabled apps (and common archive/file apps)
-                if file_sharing
-                    || bundle_id.contains("zip")
-                    || bundle_id.contains("file")
-                    || bundle_id.contains("doc")
-                    || bundle_id.contains("vlc")
-                    || bundle_id.contains("browser")
+            for (bundle_id, _info) in apps {
+                if cancel_flag.load(Ordering::Relaxed) {
+                    bail!("Operation cancelled by user.");
+                }
+                if let Ok(ha) =
+                    tokio::time::timeout(Duration::from_secs(10), HouseArrestClient::connect(&provider))
+                        .await
+                        .unwrap_or_else(|_| Err(idevice::IdeviceError::UnexpectedResponse("HouseArrest timeout".into())))
                 {
-                    if let Ok(ha) = HouseArrestClient::connect(&provider).await {
-                        if let Ok(mut app_afc) = ha.vend_documents(&bundle_id).await {
-                            let app_dest = triage_dir
-                                .join("AppContainers")
-                                .join(&bundle_id);
-                            let _ = pull_afc_tree_readonly(
-                                &mut app_afc,
-                                "/Documents",
-                                &app_dest,
-                                0,
-                                6,
-                                &mut counters,
-                                &on_progress,
-                            )
-                            .await;
-                        }
+                    if let Ok(mut app_afc) =
+                        tokio::time::timeout(Duration::from_secs(10), ha.vend_documents(&bundle_id))
+                            .await
+                            .unwrap_or_else(|_| Err(idevice::IdeviceError::UnexpectedResponse("vend_documents timeout".into())))
+                    {
+                        let app_dest = triage_dir.join("AppContainers").join(&bundle_id);
+                        pull_afc_tree_readonly(
+                            &mut app_afc,
+                            "/Documents",
+                            &app_dest,
+                            0,
+                            16,
+                            &mut counters,
+                            &cancel_flag,
+                            &on_progress,
+                        )
+                        .await?;
                     }
                 }
             }
@@ -612,6 +687,7 @@ pub async fn capture_afc_triage(
         "friendly_model": target.friendly_model,
         "ios_version": target.ios_version,
         "captured_at": Utc::now().to_rfc3339(),
+        "skip_dcim": skip_dcim,
         "files_pulled": counters.files_pulled,
         "bytes_pulled": counters.bytes_pulled,
     });
@@ -653,18 +729,25 @@ fn pull_afc_tree_readonly<'a>(
     depth: usize,
     max_depth: usize,
     counters: &'a mut TriageCounters,
+    cancel_flag: &'a Arc<AtomicBool>,
     on_progress: &'a Arc<dyn Fn(ProgressEvent) + Send + Sync>,
 ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
     Box::pin(async move {
+        if cancel_flag.load(Ordering::Relaxed) {
+            bail!("Operation cancelled by user.");
+        }
         if depth > max_depth {
             return Ok(());
         }
-        let entries = match afc.list_dir(remote_path).await {
-            Ok(e) => e,
-            Err(_) => return Ok(()),
+        let entries = match tokio::time::timeout(Duration::from_secs(20), afc.list_dir(remote_path)).await {
+            Ok(Ok(e)) => e,
+            _ => return Ok(()),
         };
 
         for name in entries {
+            if cancel_flag.load(Ordering::Relaxed) {
+                bail!("Operation cancelled by user.");
+            }
             if name == "." || name == ".." {
                 continue;
             }
@@ -674,22 +757,28 @@ fn pull_afc_tree_readonly<'a>(
                 format!("{remote_path}/{name}")
             };
 
-            let info = match afc.get_file_info(&child_remote).await {
-                Ok(i) => i,
-                Err(_) => continue,
+            let info = match tokio::time::timeout(
+                Duration::from_secs(20),
+                afc.get_file_info(&child_remote),
+            )
+            .await
+            {
+                Ok(Ok(i)) => i,
+                _ => continue,
             };
 
             if info.st_ifmt == "S_IFDIR" {
-                let _ = pull_afc_tree_readonly(
+                pull_afc_tree_readonly(
                     afc,
                     &child_remote,
                     local_base,
                     depth + 1,
                     max_depth,
                     counters,
+                    cancel_flag,
                     on_progress,
                 )
-                .await;
+                .await?;
             } else if info.st_ifmt == "S_IFREG" {
                 let rel = child_remote.trim_start_matches('/');
                 let local_file = local_base.join(rel);
@@ -697,13 +786,24 @@ fn pull_afc_tree_readonly<'a>(
                     let _ = tokio::fs::create_dir_all(parent).await;
                 }
 
-                if let Ok(mut fd) = afc.open(&child_remote, AfcFopenMode::RdOnly).await {
+                if let Ok(Ok(mut fd)) = tokio::time::timeout(
+                    Duration::from_secs(20),
+                    afc.open(&child_remote, AfcFopenMode::RdOnly),
+                )
+                .await
+                {
                     if let Ok(mut out) = tokio::fs::File::create(&local_file).await {
                         let mut buf = vec![0u8; 64 * 1024];
                         loop {
-                            match fd.read(&mut buf).await {
-                                Ok(0) => break,
-                                Ok(n) => {
+                            if cancel_flag.load(Ordering::Relaxed) {
+                                let _ = fd.close().await;
+                                bail!("Operation cancelled by user.");
+                            }
+                            match tokio::time::timeout(Duration::from_secs(20), fd.read(&mut buf))
+                                .await
+                            {
+                                Ok(Ok(0)) => break,
+                                Ok(Ok(n)) => {
                                     if tokio::io::AsyncWriteExt::write_all(&mut out, &buf[..n])
                                         .await
                                         .is_err()
@@ -712,7 +812,7 @@ fn pull_afc_tree_readonly<'a>(
                                     }
                                     counters.bytes_pulled += n as u64;
                                 }
-                                Err(_) => break,
+                                _ => break,
                             }
                         }
                     }
@@ -742,12 +842,15 @@ fn pull_afc_tree_readonly<'a>(
     })
 }
 
-/// Captures a full forensic logical snapshot via `com.apple.mobilebackup2` into `<output_root>/snapshot-<timestamp>/<udid>/`.
-/// This freezes all user-space databases (`sms.db`, `NoteStore.sqlite`, `Photos.sqlite`, `ChatStorage.sqlite`), `-wal` files,
-/// `"On My iPhone"` (`FileProvider.LocalStorage`), caches, and attachments onto the PC so offline carving can run safely.
+/// Captures a full forensic logical snapshot via `com.apple.mobilebackup2` into `<output_root>/usb-snapshot-<timestamp>/<udid>/`.
+/// When `enable_deep_logical_encryption` is `true` and the device currently has unencrypted backups,
+/// temporarily sets a crash-safe session password before capture so iOS includes Call History, Safari History, and protected domains,
+/// records the password inside `recophone_vault_meta.json` for automatic local unlocking, and unconditionally removes the temporary password afterwards.
 pub async fn capture_usb_snapshot(
     udid: Option<&str>,
     output_root: &Path,
+    enable_deep_logical_encryption: bool,
+    cancel_flag: Arc<AtomicBool>,
     on_progress: Arc<dyn Fn(ProgressEvent) + Send + Sync>,
 ) -> Result<PathBuf> {
     let devices = list_connected_devices().await?;
@@ -761,6 +864,10 @@ pub async fn capture_usb_snapshot(
         );
     }
 
+    if cancel_flag.load(Ordering::Relaxed) {
+        bail!("Operation cancelled by user.");
+    }
+
     let stamp = Utc::now().format("%Y%m%d-%H%M%S").to_string();
     let session_root = output_root.join(format!("usb-snapshot-{stamp}"));
     tokio::fs::create_dir_all(&session_root)
@@ -770,7 +877,7 @@ pub async fn capture_usb_snapshot(
     let delegate = ForensicFsDelegate::new(on_progress.clone());
 
     // Preflight disk space check if device reported used bytes
-    let host_free = delegate.get_free_disk_space(&session_root);
+    let host_free = query_free_disk_space(&session_root);
     if let (Some(total), Some(free)) = (target.total_capacity_bytes, target.free_capacity_bytes) {
         let approx_used = total.saturating_sub(free);
         debug!(
@@ -795,6 +902,66 @@ pub async fn capture_usb_snapshot(
         label: "RecoPhone-Snapshot".to_string(),
     };
 
+    let mut temp_pw_opt: Option<String> = None;
+    let pw_log_session = session_root.join("DEEP_LOGICAL_TEMP_PASSWORD.txt");
+    let pw_log_root = output_root.join("DEEP_LOGICAL_LAST_TEMP_PASSWORD.txt");
+
+    if enable_deep_logical_encryption && target.backup_encrypted == Some(false) {
+        let short_id = Uuid::new_v4().simple().to_string();
+        let temp_pw = format!("Reco{}", &short_id[..8]);
+        let recovery_note = format!(
+            "RecoPhone Deep Logical+ Temporary Backup Password\n\
+             UDID: {}\n\
+             Started: {}\n\
+             TemporaryPassword: {}\n\
+             Status: PENDING_REMOVAL (RecoPhone will automatically remove this password when the snapshot finishes.)\n",
+            target.udid,
+            Utc::now().to_rfc3339(),
+            temp_pw
+        );
+        tokio::fs::write(&pw_log_session, &recovery_note).await?;
+        let _ = tokio::fs::write(&pw_log_root, &recovery_note).await;
+
+        (on_progress)(ProgressEvent {
+            phase: "deep_logical".to_string(),
+            current_item: None,
+            items_done: 0,
+            bytes_done: 0,
+            bytes_total: 0,
+            overall_percent: 0.5,
+            message: "Deep Logical+: Enabling temporary backup encryption — enter your iPhone passcode if prompted...".to_string(),
+        });
+
+        let mut mb2_pw = MobileBackup2Client::connect(&provider)
+            .await
+            .context("Failed to connect to MobileBackup2 for Deep Logical+ temporary password setup.")?;
+
+        let set_res = tokio::time::timeout(
+            Duration::from_secs(90),
+            mb2_pw.change_password_from_path(&session_root, None, Some(&temp_pw), &delegate),
+        )
+        .await;
+        let _ = mb2_pw.disconnect().await;
+
+        match set_res {
+            Ok(Ok(())) => {
+                temp_pw_opt = Some(temp_pw);
+            }
+            Ok(Err(e)) => {
+                let _ = tokio::fs::remove_file(&pw_log_session).await;
+                bail!(
+                    "Could not enable Deep Logical+ temporary backup password: {e}. You can retry with Deep Logical+ unchecked."
+                );
+            }
+            Err(_) => {
+                bail!(
+                    "Timed out waiting for iPhone passcode confirmation during Deep Logical+ setup. Check {} if a password was set.",
+                    pw_log_session.display()
+                );
+            }
+        }
+    }
+
     (on_progress)(ProgressEvent {
         phase: "mobilebackup2".to_string(),
         current_item: None,
@@ -808,17 +975,98 @@ pub async fn capture_usb_snapshot(
         ),
     });
 
-    let mut mb2 = MobileBackup2Client::connect(&provider)
-        .await
-        .context("Failed to start MobileBackup2 service on iPhone. Ensure the iPhone is unlocked.")?;
+    let backup_outcome: Result<Option<plist::Dictionary>> = async {
+        let mut mb2 = MobileBackup2Client::connect(&provider)
+            .await
+            .context("Failed to start MobileBackup2 service on iPhone. Ensure the iPhone is unlocked.")?;
 
-    let mut opts = plist::Dictionary::new();
-    opts.insert("ForceFullBackup".into(), plist::Value::Boolean(true));
+        let mut opts = plist::Dictionary::new();
+        opts.insert("ForceFullBackup".into(), plist::Value::Boolean(true));
 
-    let final_dict = mb2
-        .backup_from_path(&session_root, Some(&target.udid), Some(opts), &delegate)
-        .await
-        .context("MobileBackup2 stream interrupted. Keep the iPhone unlocked with Airplane Mode ON and prevent screen sleep.")?;
+        let cancel_waiter = cancel_flag.clone();
+        let cancel_fut = async move {
+            loop {
+                if cancel_waiter.load(Ordering::Relaxed) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+
+        let res = tokio::select! {
+            r = mb2.backup_from_path(&session_root, Some(&target.udid), Some(opts), &delegate) => {
+                r.context("MobileBackup2 stream interrupted. Keep the iPhone unlocked with Airplane Mode ON and prevent screen sleep.")
+            }
+            _ = cancel_fut => {
+                let _ = mb2.disconnect().await;
+                bail!("USB snapshot cancelled by user.");
+            }
+        };
+
+        let _ = mb2.disconnect().await;
+        res
+    }
+    .await;
+
+    // Unconditionally remove temporary Deep Logical+ password if we set one
+    let mut pw_removal_warning: Option<String> = None;
+    if let Some(ref temp_pw) = temp_pw_opt {
+        (on_progress)(ProgressEvent {
+            phase: "deep_logical".to_string(),
+            current_item: None,
+            items_done: delegate.files_counter.load(Ordering::Relaxed),
+            bytes_done: 0,
+            bytes_total: 0,
+            overall_percent: 98.0,
+            message: "Deep Logical+: Removing temporary backup password from iPhone...".to_string(),
+        });
+
+        let remove_res: Result<()> = async {
+            let mut mb2_rm = MobileBackup2Client::connect(&provider).await?;
+            tokio::time::timeout(
+                Duration::from_secs(90),
+                mb2_rm.change_password_from_path(&session_root, Some(temp_pw), None, &delegate),
+            )
+            .await
+            .context("Timed out removing temporary password")??;
+            let _ = mb2_rm.disconnect().await;
+            Ok(())
+        }
+        .await;
+
+        match remove_res {
+            Ok(()) => {
+                let done_note = format!(
+                    "RecoPhone Deep Logical+ Temporary Backup Password\n\
+                     UDID: {}\n\
+                     Completed: {}\n\
+                     Status: REMOVED_SUCCESSFULLY\n",
+                    target.udid,
+                    Utc::now().to_rfc3339()
+                );
+                let _ = tokio::fs::write(&pw_log_session, done_note).await;
+                let _ = tokio::fs::remove_file(&pw_log_root).await;
+            }
+            Err(e) => {
+                let warn_msg = format!(
+                    "WARNING: Could not automatically remove temporary backup password ({e}). Your temporary password is '{temp_pw}' — also saved in {}",
+                    pw_log_session.display()
+                );
+                warn!("{warn_msg}");
+                pw_removal_warning = Some(warn_msg);
+            }
+        }
+    }
+
+    let final_dict = match backup_outcome {
+        Ok(d) => d,
+        Err(e) => {
+            if let Some(w) = pw_removal_warning {
+                bail!("{e} | {w}");
+            }
+            return Err(e);
+        }
+    };
 
     if let Some(ref dict) = final_dict {
         if let Some(code) = dict.get("ErrorCode").and_then(|v| v.as_unsigned_integer()) {
@@ -827,24 +1075,49 @@ pub async fn capture_usb_snapshot(
                     .get("ErrorDescription")
                     .and_then(|v| v.as_string())
                     .unwrap_or("Unknown MobileBackup2 error");
+                if let Some(w) = pw_removal_warning {
+                    bail!("iPhone reported backup error {code}: {desc} | {w}");
+                }
                 bail!("iPhone reported backup error {code}: {desc}");
             }
         }
     }
 
-    let _ = mb2.disconnect().await;
-
     let vault_dir = session_root.join(&target.udid);
+    if vault_dir.is_dir() {
+        let mut meta = serde_json::json!({
+            "kind": "live_usb_snapshot",
+            "udid": target.udid,
+            "friendly_model": target.friendly_model,
+            "captured_at": Utc::now().to_rfc3339(),
+            "deep_logical_used": temp_pw_opt.is_some(),
+        });
+        if let Some(ref temp_pw) = temp_pw_opt {
+            meta["auto_temp_password"] = serde_json::Value::String(temp_pw.clone());
+        }
+        let _ = tokio::fs::write(
+            vault_dir.join("recophone_vault_meta.json"),
+            serde_json::to_vec_pretty(&meta)?,
+        )
+        .await;
+    }
+
+    let final_msg = match pw_removal_warning {
+        Some(w) => format!(
+            "USB snapshot saved to {} | {w}",
+            vault_dir.display()
+        ),
+        None => format!("Forensic USB snapshot saved to {}", vault_dir.display()),
+    };
+
     (on_progress)(ProgressEvent {
         phase: "completed".to_string(),
         current_item: None,
-        items_done: delegate
-            .files_counter
-            .load(std::sync::atomic::Ordering::Relaxed),
+        items_done: delegate.files_counter.load(Ordering::Relaxed),
         bytes_done: 0,
         bytes_total: 0,
         overall_percent: 100.0,
-        message: format!("Forensic USB snapshot saved to {}", vault_dir.display()),
+        message: final_msg,
     });
 
     Ok(vault_dir)

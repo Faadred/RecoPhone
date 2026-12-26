@@ -19,3 +19,7 @@ Thumbs.db
 # Environment & local secrets
 .env
 .env.*
+
+# Local-only roadmaps (never commit to git)
+ROADMAP*.md
+*roadmap*.md

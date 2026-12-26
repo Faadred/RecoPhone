@@ -19,6 +19,32 @@ export const UI_TEXT = {
   quickTriage: { en: "Quick USB Triage", ar: "فحص سريع" },
   captureSnapshot: { en: "Capture Full Snapshot", ar: "نسخة كاملة USB" },
   scanVaults: { en: "Scan Selected Vaults", ar: "فحص النسخ المحددة" },
+  stopBtn: { en: "Stop", ar: "إيقاف" },
+  saveFolderTitle: { en: "Snapshot Save Folder", ar: "مجلد حفظ النسخ" },
+  changeFolder: { en: "Change", ar: "تغيير" },
+  freeSpace: { en: "Free Space", ar: "المساحة الحرة" },
+  skipDcimToggle: {
+    en: "Fast Triage: Skip Camera Roll (/DCIM)",
+    ar: "فحص سريع: تخطي ألبوم الكاميرا",
+  },
+  deepLogicalToggle: {
+    en: "Deep Logical+ (Temp Backup Encryption)",
+    ar: "وضع متقدم (تشفير مؤقت لكشف السجلات)",
+  },
+  convertHeicToggle: {
+    en: "Convert .HEIC & .ITHMB to .JPG / .PNG",
+    ar: "تحويل صور HEIC و ITHMB إلى JPG/PNG",
+  },
+  deleteVaultTitle: {
+    en: "Delete Snapshot Vault from Disk?",
+    ar: "حذف مجلد النسخة نهائياً من القرص؟",
+  },
+  deleteVaultWarning: {
+    en: "This permanently deletes this RecoPhone snapshot folder and all temporary copied files from your PC to protect privacy. Files on your iPhone are never touched.",
+    ar: "سيتم حذف مجلد النسخة المؤقتة نهائياً من الكمبيوتر لحماية الخصوصية. لن يتم لمس أي ملفات على الآيفون نفسه.",
+  },
+  confirmDelete: { en: "Delete Permanently", ar: "حذف نهائي" },
+  cancelBtn: { en: "Cancel", ar: "إلغاء" },
   usbStandby: { en: "USB Standby", ar: "وضع الانتظار" },
   usbMuxerReady: { en: "USB Ready — Plug in iPhone", ar: "جاهز — وصّل الآيفون" },
   trusted: { en: "Trusted", ar: "موثوق" },
@@ -243,6 +269,48 @@ export const TOOLTIPS = {
     desc: {
       en: "Shows local iTunes, Apple Devices, and RecoPhone folders that were previously removed from this list.",
       ar: "يعيد إظهار مجلدات النسخ المحلية التي تمت إزالتها سابقاً من القائمة.",
+    },
+  },
+  stopOperation: {
+    title: { en: "Stop / Cancel Active Task", ar: "إيقاف العملية الحالية" },
+    desc: {
+      en: "Safely stops the running USB transfer or offline scan. If Deep Logical+ set a temporary password, RecoPhone attempts to remove it automatically.",
+      ar: "يوقف النقل عبر USB أو الفحص بأمان. في حالة الوضع المتقدم يحاول إزالة كلمة المرور المؤقتة تلقائياً.",
+    },
+  },
+  saveFolderChange: {
+    title: { en: "Choose Snapshot Save Drive", ar: "اختيار قرص حفظ النسخ" },
+    desc: {
+      en: "Pick a drive or folder (e.g. an external SSD/HDD) with plenty of free space for storing USB snapshots.",
+      ar: "اختر مجلداً أو قرصاً خارجياً بمساحة كافية لحفظ نسخ الآيفون عبر USB.",
+    },
+  },
+  skipDcim: {
+    title: { en: "Skip Active Camera Roll (/DCIM)", ar: "تخطي ألبوم الكاميرا النشط" },
+    desc: {
+      en: "Recommended ON: skips active camera photos/videos so Quick USB Triage grabs Downloads, Voice Memos, Thumbnails, and all App Documents (.ZIPs) in under a minute.",
+      ar: "موصى بتفعيله: يتخطى صور الكاميرا العادية لينتهي الفحص السريع بسرعة ويسحب التنزيلات والمذكرات والمصغرات وملفات التطبيقات.",
+    },
+  },
+  deepLogical: {
+    title: { en: "Deep Logical+ (Temporary Encryption)", ar: "الوضع المتقدم (تشفير مؤقت)" },
+    desc: {
+      en: "If your iPhone backup is unencrypted, temporarily sets a session password so iOS includes Call History and Safari History, decrypts locally, then removes the password afterward. Saves a crash-safe recovery note in the vault folder.",
+      ar: "إذا كانت النسخة غير مشفرة، يضع كلمة مرور مؤقتة ليتضمن iOS سجل المكالمات وسفاري، ثم يفك التشفير محلياً ويزيل كلمة المرور تلقائياً بعد الانتهاء.",
+    },
+  },
+  convertHeic: {
+    title: { en: "Convert .HEIC & .ITHMB Photos", ar: "تحويل صور HEIC و ITHMB" },
+    desc: {
+      en: "Automatically converts exported .HEIC photos to standard .JPG and unpacks .ITHMB thumbnail packs into PNG/JPG images so they open anywhere on Windows.",
+      ar: "يحوّل صور HEIC تلقائياً إلى JPG عند التصدير ويفك حزم المصغرات ITHMB إلى صور PNG/JPG قابلة للفتح على ويندوز.",
+    },
+  },
+  deleteVaultDisk: {
+    title: { en: "Delete Snapshot from Disk", ar: "حذف النسخة من القرص" },
+    desc: {
+      en: "Permanently deletes this temporary RecoPhone snapshot folder from your PC after finishing a recovery (great for privacy after helping family or friends).",
+      ar: "يحذف مجلد النسخة المؤقتة من القرص نهائياً بعد الانتهاء من الاستعادة لحماية الخصوصية.",
     },
   },
   vaultCard: {

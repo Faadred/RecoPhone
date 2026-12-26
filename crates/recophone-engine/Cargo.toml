@@ -12,12 +12,21 @@ chrono.workspace = true
 sha2.workspace = true
 hex.workspace = true
 base64.workspace = true
+png = "0.18"
 recophone-types.workspace = true
 recophone-crypto.workspace = true
 recophone-manifest.workspace = true
 recophone-sqlite-carver.workspace = true
 recophone-carver-files.workspace = true
 recophone-vault-diff.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+] }
 
 [dev-dependencies]
 flate2.workspace = true

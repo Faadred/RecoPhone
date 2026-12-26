@@ -215,6 +215,7 @@ fn end_to_end_iphone_all_recovery_vectors() {
         backup_password: None,
         include_historical_diff: true,
         include_active_items: false, // Deleted / salvaged + ZIPs only!
+        cancel_flag: None,
     };
     let catalog = run_forensic_scan(&opts, Arc::new(|_| {})).expect("scan must succeed");
 
@@ -278,12 +279,53 @@ fn end_to_end_iphone_all_recovery_vectors() {
             && i.title.contains("old_trip_archive_2025.zip")
     }));
 
-    // --- 4. Test Safe Export & Forensic HTML/JSON Manifest ---
-    let rep = export_recovered_items(&catalog.items, &export_dir, None).expect("export must succeed");
+    // --- 4. Test Safe Export & Forensic HTML/JSON Manifest + Chat Transcript & vCard ---
+    let mut items_for_export = catalog.items.clone();
+    let mut extra_contact = std::collections::BTreeMap::new();
+    extra_contact.insert("first_name".into(), "Alex".into());
+    extra_contact.insert("last_name".into(), "Rivera".into());
+    extra_contact.insert("phones".into(), "+15550199".into());
+    items_for_export.push(recophone_types::RecoveredItem {
+        id: "test:contact:1".into(),
+        category: DataCategory::ContactAndCall,
+        origin: RecoveryOrigin::ActiveLive,
+        is_deleted_or_recovered: false,
+        confidence: 1.0,
+        title: "Alex Rivera".into(),
+        subtitle: None,
+        domain: "HomeDomain".into(),
+        original_path: "Library/AddressBook/AddressBook.sqlitedb".into(),
+        size_bytes: 20,
+        timestamp: Some(1_700_000_000),
+        vault_id: "test".into(),
+        vault_label: "Test".into(),
+        payload: recophone_types::RecoveredPayload::StructuredRecord {
+            db_domain: "HomeDomain".into(),
+            db_path: "Library/AddressBook/AddressBook.sqlitedb".into(),
+            table_or_source: "ABPerson".into(),
+            page_or_frame_info: None,
+            sender_or_author: Some("Alex Rivera".into()),
+            recipient_or_chat: None,
+            title_or_subject: None,
+            body_text: "Alex Rivera — +15550199".into(),
+            extra_fields: extra_contact,
+        },
+    });
+
+    let rep = export_recovered_items(&items_for_export, &export_dir, None).expect("export must succeed");
     assert!(rep.exported_files_count >= 4);
-    assert!(rep.exported_records_count >= 2);
+    assert!(rep.exported_records_count >= 3);
     assert!(Path::new(&rep.manifest_json_path).is_file());
     assert!(Path::new(&rep.html_report_path).is_file());
+    let vcf = rep.vcf_path.as_deref().expect("vcf_path must be generated");
+    assert!(std::fs::read_to_string(vcf).unwrap().contains("TEL;TYPE=CELL:+15550199"));
+    let chat_html = rep
+        .chat_transcript_path
+        .as_deref()
+        .expect("chat_transcript_path must be generated");
+    assert!(std::fs::read_to_string(chat_html)
+        .unwrap()
+        .contains("DELETED_IMESSAGE_RECOVERY_CODE_9912"));
 
     let _ = std::fs::remove_dir_all(&root);
 }

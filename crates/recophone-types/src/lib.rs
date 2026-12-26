@@ -283,9 +283,13 @@ pub struct ExportReport {
     pub destination_dir: String,
     pub exported_files_count: usize,
     pub exported_records_count: usize,
+    pub converted_photos_count: usize,
     pub total_bytes_written: u64,
     pub manifest_json_path: String,
     pub html_report_path: String,
+    pub vcf_path: Option<String>,
+    pub ics_path: Option<String>,
+    pub chat_transcript_path: Option<String>,
     pub errors: Vec<String>,
 }
 

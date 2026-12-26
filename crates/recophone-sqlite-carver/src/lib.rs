@@ -954,6 +954,7 @@ enum TargetIosDb {
     Telegram,
     AppleNotes,
     Contacts,
+    Calendar,
     CallHistory,
     SafariHistory,
     PhotosMetadata,
@@ -969,6 +970,7 @@ impl TargetIosDb {
             Self::Telegram => (DataCategory::WhatsAppAndChat, "Telegram Chat"),
             Self::AppleNotes => (DataCategory::Note, "Apple Note"),
             Self::Contacts => (DataCategory::ContactAndCall, "Contact"),
+            Self::Calendar => (DataCategory::Note, "Calendar / Reminder"),
             Self::CallHistory => (DataCategory::ContactAndCall, "Call Log"),
             Self::SafariHistory => (DataCategory::SafariAndWeb, "Safari History / Download"),
             Self::PhotosMetadata => (DataCategory::Photo, "Photo Metadata"),
@@ -999,6 +1001,9 @@ fn classify_target_ios_db(domain: &str, rel_path: &str) -> Option<TargetIosDb> {
     }
     if lp.ends_with("addressbook.sqlitedb") {
         return Some(TargetIosDb::Contacts);
+    }
+    if lp.ends_with("calendar.sqlitedb") {
+        return Some(TargetIosDb::Calendar);
     }
     if lp.ends_with("callhistory.storedata") {
         return Some(TargetIosDb::CallHistory);
@@ -1048,6 +1053,8 @@ fn sniff_ios_db_from_schema_bytes(db_bytes: &[u8]) -> Option<TargetIosDb> {
         Some(TargetIosDb::CallHistory)
     } else if ascii.contains("ABPerson") && ascii.contains("ABMultiValue") {
         Some(TargetIosDb::Contacts)
+    } else if ascii.contains("CalendarItem") {
+        Some(TargetIosDb::Calendar)
     } else if ascii.contains("history_visits") && ascii.contains("history_items") {
         Some(TargetIosDb::SafariHistory)
     } else if ascii.contains("ZTRASHEDSTATE") && ascii.contains("ZASSET") {
@@ -1377,7 +1384,10 @@ fn extract_structured_domain_rows(
         }
         TargetIosDb::Contacts => {
             let sql = "
-                SELECT p.ROWID, p.First, p.Last, p.Organization, GROUP_CONCAT(mv.value, ', ')
+                SELECT p.ROWID, p.First, p.Last, p.Organization,
+                       GROUP_CONCAT(CASE WHEN mv.property = 3 THEN mv.value END, '; '),
+                       GROUP_CONCAT(CASE WHEN mv.property = 4 THEN mv.value END, '; '),
+                       GROUP_CONCAT(mv.value, ', ')
                 FROM ABPerson p
                 LEFT JOIN ABMultiValue mv ON mv.record_id = p.ROWID
                 GROUP BY p.ROWID
@@ -1390,13 +1400,15 @@ fn extract_structured_domain_rows(
                         let first = r.get::<_, Option<String>>(1).ok().flatten().unwrap_or_default();
                         let last = r.get::<_, Option<String>>(2).ok().flatten().unwrap_or_default();
                         let org = r.get::<_, Option<String>>(3).ok().flatten().unwrap_or_default();
-                        let vals = r.get::<_, Option<String>>(4).ok().flatten().unwrap_or_default();
+                        let phones = r.get::<_, Option<String>>(4).ok().flatten().unwrap_or_default();
+                        let emails = r.get::<_, Option<String>>(5).ok().flatten().unwrap_or_default();
+                        let vals = r.get::<_, Option<String>>(6).ok().flatten().unwrap_or_default();
 
                         let name = format!("{first} {last}").trim().to_string();
                         let display = if !name.is_empty() {
                             name
                         } else if !org.is_empty() {
-                            org
+                            org.clone()
                         } else {
                             vals.clone()
                         };
@@ -1407,6 +1419,23 @@ fn extract_structured_domain_rows(
                         active_text_lookup.insert(display.clone());
                         if !include_active {
                             continue;
+                        }
+
+                        let mut extra = BTreeMap::new();
+                        if !first.is_empty() {
+                            extra.insert("first_name".into(), first);
+                        }
+                        if !last.is_empty() {
+                            extra.insert("last_name".into(), last);
+                        }
+                        if !org.is_empty() {
+                            extra.insert("organization".into(), org);
+                        }
+                        if !phones.is_empty() {
+                            extra.insert("phones".into(), phones);
+                        }
+                        if !emails.is_empty() {
+                            extra.insert("emails".into(), emails);
                         }
 
                         out.push(RecoveredItem {
@@ -1432,7 +1461,97 @@ fn extract_structured_domain_rows(
                                 recipient_or_chat: None,
                                 title_or_subject: None,
                                 body_text: body,
-                                extra_fields: BTreeMap::new(),
+                                extra_fields: extra,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        TargetIosDb::Calendar => {
+            let sql = "SELECT ROWID, summary, description, location, start_date, end_date FROM CalendarItem LIMIT 5000";
+            if let Ok(mut stmt) = conn.prepare(sql) {
+                if let Ok(mut rows) = stmt.query([]) {
+                    while let Ok(Some(r)) = rows.next() {
+                        let rowid = r.get::<_, i64>(0).unwrap_or(0);
+                        let summary = r
+                            .get::<_, Option<String>>(1)
+                            .ok()
+                            .flatten()
+                            .unwrap_or_default();
+                        let description = r
+                            .get::<_, Option<String>>(2)
+                            .ok()
+                            .flatten()
+                            .unwrap_or_default();
+                        let location = r
+                            .get::<_, Option<String>>(3)
+                            .ok()
+                            .flatten()
+                            .unwrap_or_default();
+                        let start_raw = r.get::<_, Option<f64>>(4).ok().flatten().unwrap_or(0.0);
+                        let end_raw = r.get::<_, Option<f64>>(5).ok().flatten().unwrap_or(0.0);
+
+                        if summary.is_empty() && description.is_empty() {
+                            continue;
+                        }
+                        let start_unix = apple_ts_to_unix(start_raw);
+                        let end_unix = apple_ts_to_unix(end_raw);
+                        active_text_lookup.insert(summary.clone());
+                        if !include_active {
+                            continue;
+                        }
+
+                        let mut extra = BTreeMap::new();
+                        extra.insert("summary".into(), summary.clone());
+                        if !description.is_empty() {
+                            extra.insert("description".into(), description.clone());
+                        }
+                        if !location.is_empty() {
+                            extra.insert("location".into(), location.clone());
+                        }
+                        if let Some(su) = start_unix {
+                            extra.insert("start_unix".into(), su.to_string());
+                        }
+                        if let Some(eu) = end_unix {
+                            extra.insert("end_unix".into(), eu.to_string());
+                        }
+
+                        let body = [summary.as_str(), location.as_str(), description.as_str()]
+                            .iter()
+                            .filter(|s| !s.is_empty())
+                            .copied()
+                            .collect::<Vec<_>>()
+                            .join(" — ");
+
+                        out.push(RecoveredItem {
+                            id: format!("{}:cal:{}", vault_meta.id, rowid),
+                            category: DataCategory::Note,
+                            origin: RecoveryOrigin::ActiveLive,
+                            is_deleted_or_recovered: false,
+                            confidence: 1.0,
+                            title: if summary.is_empty() {
+                                "Calendar Event".into()
+                            } else {
+                                summary.clone()
+                            },
+                            subtitle: Some("Calendar.sqlitedb".into()),
+                            domain: entry.domain.clone(),
+                            original_path: entry.relative_path.clone(),
+                            size_bytes: body.len() as u64,
+                            timestamp: start_unix,
+                            vault_id: vault_meta.id.clone(),
+                            vault_label: vault_label.to_string(),
+                            payload: RecoveredPayload::StructuredRecord {
+                                db_domain: entry.domain.clone(),
+                                db_path: entry.relative_path.clone(),
+                                table_or_source: "CalendarItem".into(),
+                                page_or_frame_info: None,
+                                sender_or_author: None,
+                                recipient_or_chat: None,
+                                title_or_subject: Some(summary),
+                                body_text: body,
+                                extra_fields: extra,
                             },
                         });
                     }

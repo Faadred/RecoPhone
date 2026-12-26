@@ -156,9 +156,13 @@ export interface ExportReport {
   destination_dir: string;
   exported_files_count: number;
   exported_records_count: number;
+  converted_photos_count: number;
   total_bytes_written: number;
   manifest_json_path: string;
   html_report_path: string;
+  vcf_path: string | null;
+  ics_path: string | null;
+  chat_transcript_path: string | null;
   errors: string[];
 }
 
@@ -167,5 +171,6 @@ export interface SystemStatusResponse {
   devices: ConnectedDevice[];
   vaults: DiscoveredVault[];
   default_vaults_root: string;
+  free_disk_bytes: number;
   clean_demo?: boolean;
 }

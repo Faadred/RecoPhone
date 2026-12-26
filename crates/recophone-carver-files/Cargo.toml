@@ -10,6 +10,7 @@ zip.workspace = true
 flate2.workspace = true
 hex.workspace = true
 rusqlite.workspace = true
+png = "0.18"
 recophone-types.workspace = true
 recophone-crypto.workspace = true
 recophone-manifest.workspace = true
