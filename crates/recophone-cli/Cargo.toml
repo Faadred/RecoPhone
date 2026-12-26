@@ -1,0 +1,20 @@
+[package]
+name = "recophone-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "recophone"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+serde_json.workspace = true
+recophone-types.workspace = true
+recophone-device.workspace = true
+recophone-engine.workspace = true

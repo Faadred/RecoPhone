@@ -1,0 +1,68 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/recophone-types",
+    "crates/recophone-device",
+    "crates/recophone-crypto",
+    "crates/recophone-manifest",
+    "crates/recophone-sqlite-carver",
+    "crates/recophone-carver-files",
+    "crates/recophone-vault-diff",
+    "crates/recophone-engine",
+    "crates/recophone-cli",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1.0"
+thiserror = "2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.40", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+chrono = { version = "0.4", features = ["serde"] }
+plist = "1.8"
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha1 = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
+pbkdf2 = "0.12"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+aes-kw = { version = "0.2", features = ["alloc"] }
+hex = "0.4"
+base64 = "0.22"
+flate2 = "1.0"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+walkdir = "2.5"
+uuid = { version = "1.11", features = ["v4", "serde"] }
+clap = { version = "4.5", features = ["derive"] }
+idevice = { version = "0.1.68", default-features = false, features = [
+    "ring",
+    "usbmuxd",
+    "pair",
+    "mobilebackup2",
+    "afc",
+    "house_arrest",
+    "installation_proxy",
+] }
+
+recophone-types = { path = "crates/recophone-types" }
+recophone-device = { path = "crates/recophone-device" }
+recophone-crypto = { path = "crates/recophone-crypto" }
+recophone-manifest = { path = "crates/recophone-manifest" }
+recophone-sqlite-carver = { path = "crates/recophone-sqlite-carver" }
+recophone-carver-files = { path = "crates/recophone-carver-files" }
+recophone-vault-diff = { path = "crates/recophone-vault-diff" }
+recophone-engine = { path = "crates/recophone-engine" }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

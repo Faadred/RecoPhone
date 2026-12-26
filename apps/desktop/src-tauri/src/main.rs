@@ -1,0 +1,329 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use recophone_device::{
+    capture_afc_triage, capture_usb_snapshot, check_muxer_status, default_vaults_root,
+    list_connected_devices, pair_device,
+};
+use recophone_engine::{
+    ItemPreviewData, ScanOptions, export_recovered_items, export_single_zip_member,
+    generate_item_preview, list_all_local_vaults, run_forensic_scan,
+};
+use recophone_types::{
+    ConnectedDevice, DiscoveredVault, ExportReport, ProgressEvent, RecoveredItem, ScanCatalog,
+    VaultSourceKind,
+};
+use recophone_vault_diff::{discover_local_vaults, inspect_vault_metadata};
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, State};
+
+#[derive(Default)]
+struct AppState {
+    items_by_id: Mutex<HashMap<String, RecoveredItem>>,
+    custom_roots: Mutex<Vec<PathBuf>>,
+    excluded_paths: Mutex<HashSet<String>>,
+}
+
+#[derive(Serialize)]
+struct SystemStatusResponse {
+    muxer: recophone_types::MuxerStatus,
+    devices: Vec<ConnectedDevice>,
+    vaults: Vec<DiscoveredVault>,
+    default_vaults_root: String,
+    clean_demo: bool,
+}
+
+#[tauri::command]
+async fn cmd_check_status(
+    state: State<'_, AppState>,
+    excluded_paths: Option<Vec<String>>,
+) -> Result<SystemStatusResponse, String> {
+    if let Some(paths) = excluded_paths {
+        if let Ok(mut excl) = state.excluded_paths.lock() {
+            for p in paths {
+                let norm = p.trim().to_lowercase();
+                if !norm.is_empty() {
+                    excl.insert(norm);
+                }
+            }
+        }
+    }
+
+    let clean_demo = std::env::var("RECOPHONE_CLEAN_DEMO").ok().as_deref() == Some("1");
+    let muxer = check_muxer_status(!clean_demo).await;
+    let devices = if !clean_demo && muxer.port_open {
+        list_connected_devices().await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let vaults = if clean_demo {
+        Vec::new()
+    } else {
+        let extras = state
+            .custom_roots
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let excluded = state
+            .excluded_paths
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        list_all_local_vaults(&extras)
+            .into_iter()
+            .filter(|v| !excluded.contains(&v.path.to_lowercase()))
+            .collect()
+    };
+
+    Ok(SystemStatusResponse {
+        muxer,
+        devices,
+        vaults,
+        default_vaults_root: default_vaults_root().to_string_lossy().to_string(),
+        clean_demo,
+    })
+}
+
+#[tauri::command]
+async fn cmd_pair_device(udid: Option<String>) -> Result<ConnectedDevice, String> {
+    pair_device(udid.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_register_custom_vault(
+    state: State<'_, AppState>,
+    folder_path: String,
+) -> Result<Vec<DiscoveredVault>, String> {
+    let pb = PathBuf::from(&folder_path);
+    let mut found = Vec::new();
+    if let Some(direct) = inspect_vault_metadata(&pb, VaultSourceKind::LiveUsbSnapshot) {
+        found.push(direct);
+    } else {
+        for v in discover_local_vaults(std::slice::from_ref(&pb)) {
+            if v.path
+                .to_lowercase()
+                .starts_with(&folder_path.to_lowercase())
+            {
+                found.push(v);
+            }
+        }
+    }
+    if !found.is_empty() {
+        if let Ok(mut excl) = state.excluded_paths.lock() {
+            excl.remove(&folder_path.to_lowercase());
+            for v in &found {
+                excl.remove(&v.path.to_lowercase());
+            }
+        }
+        if let Ok(mut guard) = state.custom_roots.lock() {
+            if !guard.contains(&pb) {
+                guard.push(pb);
+            }
+        }
+    }
+    Ok(found)
+}
+
+#[tauri::command]
+async fn cmd_remove_vault(
+    state: State<'_, AppState>,
+    vault_path: String,
+) -> Result<(), String> {
+    let norm = vault_path.trim().to_lowercase();
+    if let Ok(mut guard) = state.custom_roots.lock() {
+        guard.retain(|p| {
+            let ps = p.to_string_lossy().to_lowercase();
+            ps != norm && !norm.starts_with(&ps)
+        });
+    }
+    if !norm.is_empty() {
+        if let Ok(mut excl) = state.excluded_paths.lock() {
+            excl.insert(norm);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn cmd_restore_vaults(state: State<'_, AppState>) -> Result<Vec<DiscoveredVault>, String> {
+    if let Ok(mut excl) = state.excluded_paths.lock() {
+        excl.clear();
+    }
+    let extras = state
+        .custom_roots
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    Ok(list_all_local_vaults(&extras))
+}
+
+#[tauri::command]
+async fn cmd_capture_triage(
+    app: AppHandle,
+    udid: Option<String>,
+    output_root: String,
+) -> Result<String, String> {
+    let cb = Arc::new(move |ev: ProgressEvent| {
+        let _ = app.emit("recophone-progress", ev);
+    });
+    let out_dir = if output_root.trim().is_empty() {
+        default_vaults_root()
+    } else {
+        PathBuf::from(&output_root)
+    };
+    let dir = capture_afc_triage(udid.as_deref(), &out_dir, cb)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn cmd_capture_snapshot(
+    app: AppHandle,
+    udid: Option<String>,
+    output_root: String,
+) -> Result<String, String> {
+    let cb = Arc::new(move |ev: ProgressEvent| {
+        let _ = app.emit("recophone-progress", ev);
+    });
+    let out_dir = if output_root.trim().is_empty() {
+        default_vaults_root()
+    } else {
+        PathBuf::from(&output_root)
+    };
+    let dir = capture_usb_snapshot(udid.as_deref(), &out_dir, cb)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn cmd_run_scan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    vault_paths: Vec<String>,
+    password: Option<String>,
+    include_historical_diff: bool,
+    include_active_items: bool,
+) -> Result<ScanCatalog, String> {
+    let opts = ScanOptions {
+        vault_paths: vault_paths.into_iter().map(PathBuf::from).collect(),
+        backup_password: password,
+        include_historical_diff,
+        include_active_items,
+    };
+
+    let cb = Arc::new(move |ev: ProgressEvent| {
+        let _ = app.emit("recophone-progress", ev);
+    });
+
+    let catalog = tokio::task::spawn_blocking(move || run_forensic_scan(&opts, cb))
+        .await
+        .map_err(|e| format!("Scan task join failed: {e}"))?
+        .map_err(|e| e.to_string())?;
+
+    if let Ok(mut map) = state.items_by_id.lock() {
+        map.clear();
+        for item in &catalog.items {
+            map.insert(item.id.clone(), item.clone());
+        }
+    }
+
+    Ok(catalog)
+}
+
+#[tauri::command]
+async fn cmd_preview_item(
+    state: State<'_, AppState>,
+    item_id: String,
+    password: Option<String>,
+) -> Result<ItemPreviewData, String> {
+    let item = state
+        .items_by_id
+        .lock()
+        .map_err(|_| "State lock poisoned".to_string())?
+        .get(&item_id)
+        .cloned()
+        .ok_or_else(|| format!("Item '{item_id}' not found in active catalog"))?;
+
+    tokio::task::spawn_blocking(move || generate_item_preview(&item, password.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_extract_zip_member(
+    state: State<'_, AppState>,
+    item_id: String,
+    member_name: String,
+    dest_file: String,
+    password: Option<String>,
+) -> Result<u64, String> {
+    let item = state
+        .items_by_id
+        .lock()
+        .map_err(|_| "State lock poisoned".to_string())?
+        .get(&item_id)
+        .cloned()
+        .ok_or_else(|| format!("ZIP item '{item_id}' not found"))?;
+
+    tokio::task::spawn_blocking(move || {
+        export_single_zip_member(&item, &member_name, Path::new(&dest_file), password.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_export_items(
+    state: State<'_, AppState>,
+    item_ids: Vec<String>,
+    destination_dir: String,
+    password: Option<String>,
+) -> Result<ExportReport, String> {
+    let selected: Vec<RecoveredItem> = {
+        let guard = state
+            .items_by_id
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        item_ids
+            .iter()
+            .filter_map(|id| guard.get(id).cloned())
+            .collect()
+    };
+
+    tokio::task::spawn_blocking(move || {
+        export_recovered_items(&selected, Path::new(&destination_dir), password.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            cmd_check_status,
+            cmd_pair_device,
+            cmd_register_custom_vault,
+            cmd_remove_vault,
+            cmd_restore_vaults,
+            cmd_capture_triage,
+            cmd_capture_snapshot,
+            cmd_run_scan,
+            cmd_preview_item,
+            cmd_extract_zip_member,
+            cmd_export_items,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running RecoPhone desktop application");
+}

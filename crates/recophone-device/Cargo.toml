@@ -1,0 +1,17 @@
+[package]
+name = "recophone-device"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+plist.workspace = true
+uuid.workspace = true
+serde_json.workspace = true
+idevice.workspace = true
+recophone-types.workspace = true

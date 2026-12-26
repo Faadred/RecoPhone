@@ -1,0 +1,15 @@
+[package]
+name = "recophone-carver-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+zip.workspace = true
+flate2.workspace = true
+hex.workspace = true
+rusqlite.workspace = true
+recophone-types.workspace = true
+recophone-crypto.workspace = true
+recophone-manifest.workspace = true

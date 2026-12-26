@@ -1,0 +1,47 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "RecoPhone",
+  "version": "0.1.0",
+  "identifier": "com.recophone.app",
+  "build": {
+    "beforeDevCommand": "bun run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "node node_modules/typescript/bin/tsc && node node_modules/vite/bin/vite.js build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "RecoPhone",
+        "width": 1540,
+        "height": 920,
+        "minWidth": 1120,
+        "minHeight": 700,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "RecoPhone",
+    "category": "Utility",
+    "shortDescription": "Free & Open-Source iPhone Data Recovery",
+    "longDescription": "Free, open-source, offline, read-only iPhone data recovery desktop app and CLI.",
+    "licenseFile": "../../../LICENSE",
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "both",
+        "languages": ["English", "Arabic"],
+        "displayLanguageSelector": true
+      }
+    }
+  }
+}

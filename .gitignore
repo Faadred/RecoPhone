@@ -1,0 +1,21 @@
+# Rust build outputs
+/target/
+/target-dev/
+/target-release-clean/
+/releases/
+
+# Frontend dependencies & build outputs
+apps/desktop/node_modules/
+apps/desktop/dist/
+
+# Local private snapshots & recovery vaults (never commit user data)
+RecoPhone-Vaults/
+
+# Debug symbols & OS junk
+*.pdb
+.DS_Store
+Thumbs.db
+
+# Environment & local secrets
+.env
+.env.*

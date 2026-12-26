@@ -1,0 +1,13 @@
+[package]
+name = "recophone-manifest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+plist.workspace = true
+rusqlite.workspace = true
+walkdir.workspace = true
+recophone-types.workspace = true
+recophone-crypto.workspace = true

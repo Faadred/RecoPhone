@@ -1,0 +1,378 @@
+import type { DataCategory, RecoveryOrigin } from "./types";
+
+export type LangMode = "bi" | "en" | "ar";
+
+export interface BiText {
+  en: string;
+  ar: string;
+}
+
+export interface TooltipInfo {
+  title: BiText;
+  desc: BiText;
+}
+
+export const UI_TEXT = {
+  // Topbar
+  instructions: { en: "Instructions", ar: "التعليمات" },
+  refreshUsb: { en: "Refresh USB", ar: "تحديث USB" },
+  quickTriage: { en: "Quick USB Triage", ar: "فحص سريع" },
+  captureSnapshot: { en: "Capture Full Snapshot", ar: "نسخة كاملة USB" },
+  scanVaults: { en: "Scan Selected Vaults", ar: "فحص النسخ المحددة" },
+  usbStandby: { en: "USB Standby", ar: "وضع الانتظار" },
+  usbMuxerReady: { en: "USB Ready — Plug in iPhone", ar: "جاهز — وصّل الآيفون" },
+  trusted: { en: "Trusted", ar: "موثوق" },
+  untrusted: { en: "Untrusted", ar: "غير موثوق" },
+  connected: { en: "Connected", ar: "متصل" },
+
+  // Sidebar
+  liveUsbDevice: { en: "Live USB Device", ar: "جهاز USB المتصل" },
+  noIphoneDetected: { en: "No iPhone Detected on USB", ar: "لم يتم اكتشاف آيفون" },
+  defaultDeviceHint: {
+    en: "Enable Airplane Mode on your iPhone, unlock the screen, and connect via USB.",
+    ar: "فعّل وضع الطيران على الآيفون، افتح قفل الشاشة، ثم وصّله بكابل USB.",
+  },
+  paired: { en: "Paired", ar: "مقترن" },
+  needsTrust: { en: "Needs Trust", ar: "يحتاج وثوق" },
+  pairAndTrust: { en: "Pair & Trust iPhone", ar: "إقران والوثوق بالآيفون" },
+  usedStorage: { en: "Used Storage", ar: "المساحة المستخدمة" },
+
+  snapshotsTitle: { en: "Snapshots & PC Vaults", ar: "النسخ والمحفوظات" },
+  addFolder: { en: "Add", ar: "إضافة" },
+  clearVaults: { en: "Clear", ar: "مسح" },
+  restoreVaults: {
+    en: "Restore PC Backups",
+    ar: "استعادة نسخ الكمبيوتر",
+  },
+  noVaultsHint: {
+    en: "No folders listed. Click Add to choose a backup folder, or capture a USB snapshot.",
+    ar: "لا توجد نسخ في القائمة. اضغط «إضافة» لاختيار مجلد أو التقط نسخة عبر USB.",
+  },
+  backupPasswordLabel: {
+    en: "Encrypted Backup Password (if locked):",
+    ar: "كلمة مرور النسخة المشفرة (إن وجدت):",
+  },
+  backupPasswordPlaceholder: {
+    en: "Optional iTunes/iOS backup password",
+    ar: "كلمة مرور اختيارية للنسخة المشفرة",
+  },
+  deletedOnlyToggle: {
+    en: "Deleted / Salvaged + .ZIPs Only",
+    ar: "المحذوفة والمسترجعة وملفات ZIP فقط",
+  },
+  historicalDiffToggle: {
+    en: "Diff Older PC Vaults for Deleted Files",
+    ar: "مقارنة النسخ القديمة لكشف المحذوفات",
+  },
+  recoveryCategories: { en: "Recovery Categories", ar: "فئات الاستعادة" },
+
+  // Center pane toolbar & table
+  searchPlaceholder: {
+    en: "Search .zip archives, filenames, deleted messages, notes, phone numbers... | ابحث عن ملفات أو رسائل أو أرقام...",
+    ar: "ابحث عن ملفات ZIP، الرسائل المحذوفة، الملاحظات، أو أرقام الهواتف...",
+  },
+  selectAll: { en: "Select All", ar: "تحديد الكل" },
+  unselectAll: { en: "Unselect All", ar: "إلغاء التحديد" },
+  exportSelected: { en: "Export Selected", ar: "تصدير المحدد" },
+  exportFiltered: { en: "Export Filtered", ar: "تصدير المعروض" },
+  dismiss: { en: "Dismiss", ar: "إغلاق" },
+
+  colItem: { en: "Item / Recovered Content", ar: "العنصر / المحتوى المسترجع" },
+  colSource: { en: "Source", ar: "المصدر" },
+  colSize: { en: "Size", ar: "الحجم" },
+  colTimestamp: { en: "Timestamp", ar: "التاريخ والوقت" },
+  recordLabel: { en: "Record", ar: "سجل" },
+
+  // Empty states
+  readyTitle: {
+    en: "Ready to Recover Your iPhone Data",
+    ar: "جاهز لاستعادة بيانات الآيفون",
+  },
+  openFullGuide: {
+    en: "Open Full Instructions Guide",
+    ar: "فتح دليل التعليمات الكامل",
+  },
+  noMatchTitle: {
+    en: "No matching items in this filter",
+    ar: "لا توجد عناصر مطابقة للبحث",
+  },
+  noMatchHint: {
+    en: 'Try switching category to "All Recoverable Data" or clearing the search filter.',
+    ar: "جرّب اختيار «كل البيانات القابلة للاستعادة» أو مسح البحث.",
+  },
+  selectPrompt: {
+    en: "Select any recovered file, .zip archive, photo thumbnail, or carved SQLite record to inspect and export it.",
+    ar: "اختر أي ملف مسترجع أو أرشيف ZIP أو صورة أو سجل SQLite لمعاينته وتصديره.",
+  },
+
+  // Inspector & Preview
+  exportBtn: { en: "Export", ar: "تصدير" },
+  expandPreview: { en: "Expand Preview", ar: "تكبير المعاينة" },
+  close: { en: "Close", ar: "إغلاق" },
+  metaOrigin: { en: "Origin", ar: "المصدر" },
+  metaConfidence: { en: "Confidence", ar: "نسبة الثقة" },
+  metaDomain: { en: "iOS Domain", ar: "نطاق iOS" },
+  metaPath: { en: "Original Path", ar: "المسار الأصلي" },
+  metaSize: { en: "Size", ar: "الحجم" },
+  metaTimestamp: { en: "Timestamp", ar: "التاريخ" },
+  metaMagic: { en: "Magic Header", ar: "التوقيع" },
+  metaDbLoc: { en: "DB Location", ar: "موقع القاعدة" },
+  zipContents: { en: "ZIP Contents", ar: "محتويات الأرشيف" },
+  zipSalvaged: { en: "SALVAGED HEADERS", ar: "رؤوس مُرمَّمة" },
+  emptyZip: { en: "Empty ZIP archive", ar: "أرشيف ZIP فارغ" },
+  extractBtn: { en: "Extract", ar: "استخراج" },
+  contentPreview: { en: "Content Preview", ar: "معاينة المحتوى" },
+  loadingPreview: { en: "Loading preview...", ar: "جاري تحميل المعاينة..." },
+  binaryReady: {
+    en: "Binary file ready for export. Click Export above to save intact bytes to disk.",
+    ar: "ملف ثنائي جاهز للتصدير. اضغط «تصدير» أعلاه لحفظ الملف كاملاً على جهازك.",
+  },
+  salvagedLocalHeader: {
+    en: "Salvaged Local Header",
+    ar: "مُرمَّم من الترويسة المحلية",
+  },
+} satisfies Record<string, BiText>;
+
+export const CATEGORY_LABELS: Record<"all" | "on_my_iphone" | DataCategory, BiText> = {
+  all: { en: "All Recoverable Data", ar: "كل البيانات القابلة للاستعادة" },
+  on_my_iphone: { en: "Files App (On My iPhone)", ar: "ملفات على الآيفون" },
+  zip_and_archive: { en: "ZIPs & Archives", ar: "الملفات المضغوطة ZIP" },
+  document: { en: "Documents & Files", ar: "المستندات والملفات" },
+  photo: { en: "Photos & Thumbnails", ar: "الصور والمصغرات" },
+  video: { en: "Videos", ar: "الفيديو" },
+  audio_and_voice_memo: { en: "Audio & Voice Memos", ar: "الصوتيات والمذكرات" },
+  message: { en: "iMessage & SMS", ar: "الرسائل النصية" },
+  whatsapp_and_chat: { en: "WhatsApp & Chats", ar: "واتساب والمحادثات" },
+  note: { en: "Apple Notes", ar: "الملاحظات" },
+  contact_and_call: { en: "Contacts & Call Logs", ar: "جهات الاتصال والمكالمات" },
+  safari_and_web: { en: "Safari & Downloads", ar: "سفاري والتنزيلات" },
+  other_file: { en: "Other App Files", ar: "ملفات التطبيقات الأخرى" },
+};
+
+export const ORIGIN_LABELS: Record<RecoveryOrigin, BiText> = {
+  sqlite_wal_carved: { en: "WAL Carved", ar: "مسترجع من WAL" },
+  sqlite_freelist_carved: { en: "Freelist / Slack Carved", ar: "مسترجع من المساحة الحرة" },
+  soft_deleted_trash: { en: "Deleted / Trash", ar: "محذوف / المهملات" },
+  orphaned_cache_or_attachment: { en: "Orphaned Attachment", ar: "مرفق يتيم" },
+  magic_byte_carved_blob: { en: "Magic-Byte Salvaged", ar: "مُستخلص بالبصمة" },
+  thumbnail_derivative: { en: "Thumbnail Preview", ar: "معاينة مصغرة" },
+  historical_vault_diff: { en: "PC Backup Diff", ar: "فرق النسخة القديمة" },
+  active_live: { en: "Active on Device", ar: "موجود حالياً" },
+};
+
+export const TOOLTIPS = {
+  langSwitch: {
+    title: { en: "Display Language", ar: "لغة الواجهة" },
+    desc: {
+      en: "Switch between Bilingual (English + Arabic), English only, or Arabic only.",
+      ar: "التبديل بين ثنائي اللغة (إنجليزي + عربي)، إنجليزي فقط، أو عربي فقط.",
+    },
+  },
+  instructionsBtn: {
+    title: { en: "Instructions Guide", ar: "دليل التعليمات" },
+    desc: {
+      en: "Open step-by-step instructions for connecting your iPhone, capturing backups safely, and recovering deleted files.",
+      ar: "افتح خطوات الاستخدام التفصيلية لتوصيل الآيفون وأخذ نسخة آمنة واستعادة الملفات المحذوفة.",
+    },
+  },
+  statusPill: {
+    title: { en: "USB Connection Status", ar: "حالة اتصال USB" },
+    desc: {
+      en: "Shows whether Apple USB Muxer (usbmuxd) is active and if an iPhone is connected and trusted on this PC.",
+      ar: "يعرض حالة خدمة Apple USB وما إذا كان الآيفون متصلاً وموثوقاً بهذا الكمبيوتر.",
+    },
+  },
+  refreshUsb: {
+    title: { en: "Refresh USB & Vaults", ar: "تحديث USB والنسخ" },
+    desc: {
+      en: "Re-checks Apple USB drivers, connected iPhones, and local backup folders on your computer.",
+      ar: "يعيد فحص تعريفات Apple USB وأجهزة الآيفون المتصلة ومجلدات النسخ الاحتياطي المحلية.",
+    },
+  },
+  quickTriage: {
+    title: { en: "Quick USB Triage", ar: "فحص USB سريع" },
+    desc: {
+      en: "Fast read-only pull of Downloads, Voice Memos, Photo Thumbnails, and App Documents (.ZIP, PDF, etc.) without running a full backup.",
+      ar: "سحب سريع للقراءة فقط للتنزيلات والمذكرات الصوتية ومصغرات الصور ومستندات التطبيقات (مثل ZIP و PDF) دون أخذ نسخة كاملة.",
+    },
+  },
+  fullSnapshot: {
+    title: { en: "Capture Full USB Snapshot", ar: "أخذ نسخة كاملة عبر USB" },
+    desc: {
+      en: "Freezes a full read-only MobileBackup2 snapshot onto your PC disk so deleted SQLite WAL records, chats, notes, and .ZIPs can be carved safely offline.",
+      ar: "يحفظ نسخة MobileBackup2 كاملة للقراءة فقط على القرص لحماية سجلات SQLite وملفات WAL والمحادثات قبل أن يمسحها النظام.",
+    },
+  },
+  scanVaults: {
+    title: { en: "Scan Selected Vaults", ar: "فحص النسخ المحددة" },
+    desc: {
+      en: "Scans every checked backup/snapshot folder offline for deleted records, .Trash items, orphaned attachments, .ZIP archives, and backup diffs.",
+      ar: "يفحص كل النسخ المحددة بدون إنترنت للبحث عن السجلات المحذوفة ومهملات Files والمرفقات وملفات ZIP وفروقات النسخ القديمة.",
+    },
+  },
+  pairDevice: {
+    title: { en: "Pair & Trust iPhone", ar: "إقران والوثوق بالآيفون" },
+    desc: {
+      en: "Sends the 'Trust This Computer?' request to your iPhone. Unlock your screen, tap Trust, and enter your passcode.",
+      ar: "يرسل طلب «الوثوق بهذا الكمبيوتر» للآيفون. افتح الشاشة واضغط وثوق وأدخل رمز الدخول.",
+    },
+  },
+  addVault: {
+    title: { en: "Add Custom Backup Folder", ar: "إضافة مجلد نسخة مخصص" },
+    desc: {
+      en: "Browse your PC to add an external iTunes, Apple Devices, iMazing, or RecoPhone snapshot folder.",
+      ar: "اختر مجلداً من جهازك لإضافة نسخة iTunes أو Apple Devices أو iMazing أو RecoPhone.",
+    },
+  },
+  removeVault: {
+    title: { en: "Remove from List", ar: "إزالة من القائمة" },
+    desc: {
+      en: "Removes this folder from the RecoPhone sidebar only. Your backup files on disk are NOT deleted.",
+      ar: "يزيل هذا المجلد من قائمة RecoPhone فقط. لن يتم حذف أي ملفات من جهازك.",
+    },
+  },
+  clearVaults: {
+    title: { en: "Clear List", ar: "مسح القائمة" },
+    desc: {
+      en: "Hides all listed folders from the sidebar without deleting any files on disk.",
+      ar: "يُخفي جميع المجلدات من القائمة دون حذف أي ملفات من جهازك.",
+    },
+  },
+  restoreVaults: {
+    title: { en: "Restore Auto-Discovered Backups", ar: "استعادة نسخ الكمبيوتر المكتشفة" },
+    desc: {
+      en: "Shows local iTunes, Apple Devices, and RecoPhone folders that were previously removed from this list.",
+      ar: "يعيد إظهار مجلدات النسخ المحلية التي تمت إزالتها سابقاً من القائمة.",
+    },
+  },
+  vaultCard: {
+    title: { en: "Select / Unselect Vault", ar: "تحديد / إلغاء تحديد النسخة" },
+    desc: {
+      en: "Click to include or exclude this snapshot/backup folder when running 'Scan Selected Vaults'.",
+      ar: "اضغط لتضمين أو استبعاد هذه النسخة عند تشغيل «فحص النسخ المحددة».",
+    },
+  },
+  passwordInput: {
+    title: { en: "Encrypted Backup Password", ar: "كلمة مرور النسخة المشفرة" },
+    desc: {
+      en: "If a backup shows a lock icon, enter its backup password here. Decryption runs 100% locally on your PC and never leaves your machine.",
+      ar: "إذا كانت النسخة مشفرة (رمز القفل)، أدخل كلمة المرور هنا. يتم فك التشفير محلياً بالكامل على جهازك.",
+    },
+  },
+  deletedOnly: {
+    title: { en: "Deleted / Salvaged + .ZIPs Only", ar: "المحذوفة وملفات ZIP فقط" },
+    desc: {
+      en: "Hides normal active files and focuses the list on carved SQLite records, .Trash items, orphaned attachments, backup diffs, and all .ZIP archives.",
+      ar: "يُخفي الملفات العادية ويركّز العرض على العناصر المحذوفة والمسترجعة وسجلات SQLite وجميع أرشيفات ZIP.",
+    },
+  },
+  historicalDiff: {
+    title: { en: "Diff Older PC Vaults", ar: "مقارنة النسخ القديمة" },
+    desc: {
+      en: "When multiple backups exist for the same iPhone, compares older backups against the newest snapshot to surface files that were later deleted.",
+      ar: "عند وجود أكثر من نسخة لنفس الآيفون، يقارن النسخ الأقدم بالأحدث لاستخراج الملفات التي حُذفت لاحقاً.",
+    },
+  },
+  categoryItem: {
+    title: { en: "Filter by Category", ar: "تصفية حسب الفئة" },
+    desc: {
+      en: "Shows only recovered items belonging to this category. Numbers show how many matching items were found.",
+      ar: "يعرض العناصر التابعة لهذه الفئة فقط. الرقم يوضح عدد العناصر المكتشفة.",
+    },
+  },
+  searchInput: {
+    title: { en: "Search Recovered Items", ar: "البحث في النتائج" },
+    desc: {
+      en: "Instantly filters by filename, folder path, iOS app domain, text inside deleted messages/notes, or filenames hidden inside .ZIP archives.",
+      ar: "يبحث فوراً في أسماء الملفات والمسارات ونطاقات التطبيقات ومحتوى الرسائل والملاحظات وأسماء الملفات داخل أرشيفات ZIP.",
+    },
+  },
+  selectAll: {
+    title: { en: "Select / Unselect Visible Items", ar: "تحديد / إلغاء تحديد الكل" },
+    desc: {
+      en: "Checks or unchecks every item currently visible under your active category and search filters.",
+      ar: "يحدد أو يلغي تحديد جميع العناصر الظاهرة حالياً حسب الفئة والبحث.",
+    },
+  },
+  exportToolbar: {
+    title: { en: "Export Items to Folder", ar: "تصدير العناصر إلى مجلد" },
+    desc: {
+      en: "Saves checked items (or all filtered items if none are checked) to a folder along with a JSON SHA-256 manifest and HTML report.",
+      ar: "يحفظ العناصر المحددة (أو المعروضة) داخل مجلد مع ملف توثيق JSON وتقرير HTML وبصمات SHA-256.",
+    },
+  },
+  exportSingle: {
+    title: { en: "Export This Item", ar: "تصدير هذا العنصر" },
+    desc: {
+      en: "Saves only the currently selected file or recovered record directly to a folder of your choice.",
+      ar: "يحفظ هذا الملف أو السجل المسترجع فقط في المجلد الذي تختاره.",
+    },
+  },
+  expandPreview: {
+    title: { en: "Expand Preview Window", ar: "تكبير نافذة المعاينة" },
+    desc: {
+      en: "Opens this photo, video, audio file, or recovered SQLite text in a large full-window viewer. Press Esc to close.",
+      ar: "يفتح هذه الصورة أو الفيديو أو الصوت أو النص المسترجع في نافذة معاينة كبيرة. اضغط Esc للإغلاق.",
+    },
+  },
+  extractZipMember: {
+    title: { en: "Extract Single ZIP Entry", ar: "استخراج ملف واحد من الأرشيف" },
+    desc: {
+      en: "Extracts just this inner file from inside the recovered .ZIP archive without unpacking the rest.",
+      ar: "يستخرج هذا الملف الداخلي فقط من داخل أرشيف ZIP دون الحاجة لفك ضغط باقي الملفات.",
+    },
+  },
+} satisfies Record<string, TooltipInfo>;
+
+export interface InstructionStep {
+  num: number;
+  titleEn: string;
+  descEn: string;
+  titleAr: string;
+  descAr: string;
+}
+
+export const INSTRUCTION_STEPS: InstructionStep[] = [
+  {
+    num: 1,
+    titleEn: "Install Apple USB Driver & Protect Data",
+    descEn:
+      "Make sure Apple Devices (Microsoft Store) or iTunes is installed so Windows detects your iPhone over USB. Turn on Airplane Mode on your iPhone to stop iOS from overwriting deleted SQLite records.",
+    titleAr: "تثبيت تعريف Apple وحماية البيانات",
+    descAr:
+      "تأكد من تثبيت تطبيق Apple Devices (من متجر Microsoft) أو iTunes ليتعرف ويندوز على الآيفون. يُنصح بتشغيل وضع الطيران لمنع النظام من الكتابة فوق السجلات المحذوفة.",
+  },
+  {
+    num: 2,
+    titleEn: "Connect, Unlock & Trust",
+    descEn:
+      "Plug in your iPhone using a data-capable Lightning or USB-C cable, unlock the screen, and click Refresh USB. If it shows 'Needs Trust', click 'Pair & Trust iPhone' and tap Trust on the phone.",
+    titleAr: "التوصيل وفك القفل والوثوق",
+    descAr:
+      "وصّل الآيفون بكابل USB أصلي داعم لنقل البيانات، افتح الشاشة، واضغط «تحديث USB». إذا ظهرت «يحتاج وثوق» اضغط «إقران والوثوق بالآيفون» ثم وافق على الهاتف.",
+  },
+  {
+    num: 3,
+    titleEn: "Capture a Read-Only Snapshot (or Triage)",
+    descEn:
+      "Use 'Quick USB Triage' for fast access to Downloads, Voice Memos, Thumbnails, and App .ZIP files. Use 'Capture Full Snapshot' to freeze all databases (Messages, Notes, WhatsApp, Photos) safely onto your PC.",
+    titleAr: "أخذ نسخة للقراءة فقط أو فحص سريع",
+    descAr:
+      "استخدم «فحص سريع» للوصول السريع للتنزيلات والمذكرات والمصغرات وملفات ZIP، أو «نسخة كاملة USB» لحفظ جميع قواعد البيانات (الرسائل، الملاحظات، واتساب، الصور) بأمان على الكمبيوتر.",
+  },
+  {
+    num: 4,
+    titleEn: "Scan, Preview & Export Safely",
+    descEn:
+      "Select your vault(s) in the left panel, enter a backup password if encrypted, and click 'Scan Selected Vaults'. Click any item to preview (use Expand Preview for a large view) and click Export to save intact copies with SHA-256 verification.",
+    titleAr: "الفحص والمعاينة والتصدير بأمان",
+    descAr:
+      "حدد النسخة من القائمة الجانبية وأدخل كلمة المرور إذا كانت مشفرة ثم اضغط «فحص النسخ المحددة». اضغط على أي عنصر لمعاينته (أو «تكبير المعاينة» لشاشة أكبر) ثم «تصدير» لحفظ نسخة سليمة مع تقرير SHA-256.",
+  },
+];
+
+export function formatBi(text: BiText, mode: LangMode): string {
+  if (mode === "en") return text.en;
+  if (mode === "ar") return text.ar;
+  return `${text.en} — ${text.ar}`;
+}

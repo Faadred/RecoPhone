@@ -1,0 +1,71 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: bun install --frozen-lockfile
+
+      - name: Build desktop frontend
+        working-directory: apps/desktop
+        run: node node_modules/typescript/bin/tsc && node node_modules/vite/bin/vite.js build
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Build NSIS Installer & CLI on tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          node apps/desktop/node_modules/@tauri-apps/cli/tauri.js build --bundles nsis
+          cargo build --release -p recophone-cli
+
+          New-Item -ItemType Directory -Force -Path releases | Out-Null
+          Copy-Item "target/release/bundle/nsis/RecoPhone_*_x64-setup.exe" "releases/RecoPhone-$tag-Windows-x64-Setup.exe"
+
+          $stage = "releases/portable-stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/recophone-desktop.exe" "$stage/RecoPhone.exe"
+          Copy-Item "target/release/recophone.exe" "$stage/recophone-cli.exe"
+          Set-Content -Path "$stage/portable.txt" -Value "RecoPhone Portable Mode — stores snapshots in .\RecoPhone-Vaults next to RecoPhone.exe."
+          Copy-Item "README.md", "LICENSE" "$stage/"
+          Compress-Archive -Path "$stage/*" -DestinationPath "releases/RecoPhone-$tag-Windows-x64-Portable.zip" -Force
+
+          Get-FileHash "releases/RecoPhone-$tag-Windows-x64-Setup.exe", "releases/RecoPhone-$tag-Windows-x64-Portable.zip" -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content "releases/SHA256SUMS.txt"
+
+      - name: Upload release artifacts
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            releases/RecoPhone-*.exe
+            releases/RecoPhone-*.zip
+            releases/SHA256SUMS.txt

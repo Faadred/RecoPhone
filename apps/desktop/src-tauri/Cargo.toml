@@ -1,0 +1,21 @@
+[package]
+name = "recophone-desktop"
+version = "0.1.0"
+description = "RecoPhone — Free & Open-Source iPhone Data Recovery"
+edition = "2024"
+license = "MIT"
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = [] }
+
+[dependencies]
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.40", features = ["full"] }
+tauri = { version = "2.2", features = [] }
+tauri-plugin-dialog = "2.2"
+recophone-types = { path = "../../../crates/recophone-types" }
+recophone-device = { path = "../../../crates/recophone-device" }
+recophone-engine = { path = "../../../crates/recophone-engine" }
+recophone-vault-diff = { path = "../../../crates/recophone-vault-diff" }
