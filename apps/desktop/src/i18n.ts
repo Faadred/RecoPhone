@@ -1,6 +1,6 @@
 import type { DataCategory, RecoveryOrigin } from "./types";
 
-export type LangMode = "bi" | "en" | "ar";
+export type LangMode = "en" | "ar";
 
 export interface BiText {
   en: string;
@@ -94,7 +94,7 @@ export const UI_TEXT = {
 
   // Center pane toolbar & table
   searchPlaceholder: {
-    en: "Search .zip archives, filenames, deleted messages, notes, phone numbers... | ابحث عن ملفات أو رسائل أو أرقام...",
+    en: "Search .zip archives, filenames, deleted messages, notes, phone numbers...",
     ar: "ابحث عن ملفات ZIP، الرسائل المحذوفة، الملاحظات، أو أرقام الهواتف...",
   },
   selectAll: { en: "Select All", ar: "تحديد الكل" },
@@ -190,8 +190,8 @@ export const TOOLTIPS = {
   langSwitch: {
     title: { en: "Display Language", ar: "لغة الواجهة" },
     desc: {
-      en: "Switch between Bilingual (English + Arabic), English only, or Arabic only.",
-      ar: "التبديل بين ثنائي اللغة (إنجليزي + عربي)، إنجليزي فقط، أو عربي فقط.",
+      en: "Switch the interface between English and Arabic.",
+      ar: "التبديل بين اللغة الإنجليزية والعربية.",
     },
   },
   instructionsBtn: {
@@ -440,7 +440,5 @@ export const INSTRUCTION_STEPS: InstructionStep[] = [
 ];
 
 export function formatBi(text: BiText, mode: LangMode): string {
-  if (mode === "en") return text.en;
-  if (mode === "ar") return text.ar;
-  return `${text.en} — ${text.ar}`;
+  return mode === "ar" ? text.ar : text.en;
 }

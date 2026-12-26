@@ -134,45 +134,23 @@ function originClass(origin: RecoveryOrigin): string {
 function BiLabel({
   text,
   mode,
-  inline = false,
-  center = false,
 }: {
   text: BiText;
   mode: LangMode;
   inline?: boolean;
   center?: boolean;
 }) {
-  if (mode === "en") return <>{text.en}</>;
-  if (mode === "ar") {
-    return (
-      <span dir="rtl" className="bi-ar" style={{ fontSize: "inherit", opacity: 1 }}>
-        {text.ar}
-      </span>
-    );
-  }
-  if (inline) {
-    return (
-      <span>
-        {text.en} <span className="bi-inline-ar">• {text.ar}</span>
-      </span>
-    );
-  }
-  return (
-    <span className={center ? "bi-stack-center" : "bi-stack"}>
-      <span className="bi-en">{text.en}</span>
-      <span className="bi-ar">{text.ar}</span>
-    </span>
-  );
+  return <>{mode === "ar" ? text.ar : text.en}</>;
 }
 
 function loadSavedLangMode(): LangMode {
   try {
     const saved = window.localStorage.getItem("recophone.langMode");
-    if (saved === "bi" || saved === "en" || saved === "ar") return saved;
+    if (saved === "ar") return "ar";
   } catch {
     // ignore storage errors
   }
-  return "bi";
+  return "en";
 }
 
 function loadRemovedVaultPaths(): string[] {
@@ -279,7 +257,7 @@ export function App() {
       setVaults(res.vaults);
       if (res.clean_demo) {
         setCleanDemo(true);
-        setLangMode("bi");
+        setLangMode("en");
       }
       if (typeof res.free_disk_bytes === "number") {
         setFreeDiskBytes(res.free_disk_bytes);
@@ -760,8 +738,13 @@ export function App() {
     );
   };
 
+  const isAr = langMode === "ar";
+
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell ${isAr ? "rtl-shell" : ""}`}
+      dir={isAr ? "rtl" : "ltr"}
+    >
       {/* Top Action Header */}
       <header className="topbar">
         <div className="brand">
@@ -774,12 +757,6 @@ export function App() {
         <div className="topbar-actions">
           <HintTooltip tip={TOOLTIPS.langSwitch} langMode={langMode}>
             <div className="lang-switch" role="group" aria-label="Language mode">
-              <button
-                className={`lang-btn ${langMode === "bi" ? "active" : ""}`}
-                onClick={() => setLangMode("bi")}
-              >
-                EN + عربي
-              </button>
               <button
                 className={`lang-btn ${langMode === "en" ? "active" : ""}`}
                 onClick={() => setLangMode("en")}
@@ -922,11 +899,6 @@ export function App() {
                     ? UI_TEXT.defaultDeviceHint.ar
                     : muxer?.guidance ?? UI_TEXT.defaultDeviceHint.en}
                 </div>
-                {langMode === "bi" && (
-                  <div className="vault-meta" dir="rtl" style={{ textAlign: "right" }}>
-                    {UI_TEXT.defaultDeviceHint.ar}
-                  </div>
-                )}
               </div>
             ) : (
               devices.map((dev) => (
@@ -980,7 +952,7 @@ export function App() {
               </HintTooltip>
             </div>
             <div className="save-root-card">
-              <div className="save-root-path">
+              <div className="save-root-path ltr-mono">
                 {cleanDemo || !snapshotOutRoot
                   ? "<USERPROFILE>\\RecoPhone-Vaults"
                   : snapshotOutRoot}
@@ -1322,11 +1294,11 @@ export function App() {
                   <BiLabel text={UI_TEXT.readyTitle} mode={langMode} center />
                 </h3>
 
-                <div className={`empty-steps-box ${langMode !== "bi" ? "single-col" : ""}`}>
-                  {langMode !== "ar" && (
+                <div className="empty-steps-box">
+                  {langMode === "en" ? (
                     <div>
-                      <strong style={{ color: "#7dd3fc", fontSize: "0.8rem" }}>
-                        Quick Start (English)
+                      <strong style={{ color: "#7dd3fc", fontSize: "0.82rem" }}>
+                        Quick Start
                       </strong>
                       <ol>
                         <li>
@@ -1341,11 +1313,10 @@ export function App() {
                         </li>
                       </ol>
                     </div>
-                  )}
-                  {langMode !== "en" && (
+                  ) : (
                     <div className="ar-col">
-                      <strong style={{ color: "#7dd3fc", fontSize: "0.8rem" }}>
-                        بداية سريعة (العربية)
+                      <strong style={{ color: "#7dd3fc", fontSize: "0.82rem" }}>
+                        بداية سريعة
                       </strong>
                       <ol>
                         <li>
@@ -1419,7 +1390,7 @@ export function App() {
                         <td>
                           <div className="item-title-cell">
                             <span className="item-title-text">{item.title}</span>
-                            <span className="item-sub-text">
+                            <span className="item-sub-text ltr-mono">
                               {item.domain} • {item.original_path}
                             </span>
                           </div>
@@ -1501,12 +1472,12 @@ export function App() {
                 <span className="meta-key">
                   <BiLabel text={UI_TEXT.metaDomain} mode={langMode} />
                 </span>
-                <span className="meta-val">{focusedItem.domain}</span>
+                <span className="meta-val ltr-mono">{focusedItem.domain}</span>
 
                 <span className="meta-key">
                   <BiLabel text={UI_TEXT.metaPath} mode={langMode} />
                 </span>
-                <span className="meta-val">{focusedItem.original_path}</span>
+                <span className="meta-val ltr-mono">{focusedItem.original_path}</span>
 
                 <span className="meta-key">
                   <BiLabel text={UI_TEXT.metaSize} mode={langMode} />
@@ -1622,18 +1593,14 @@ export function App() {
             <div className="modal-body">
               <div className="instructions-grid">
                 {INSTRUCTION_STEPS.map((step) => (
-                  <div
-                    key={step.num}
-                    className={`instruction-card ${langMode !== "bi" ? "single-col" : ""}`}
-                  >
+                  <div key={step.num} className="instruction-card">
                     <div className="step-badge">{step.num}</div>
-                    {langMode !== "ar" && (
+                    {langMode === "en" ? (
                       <div className="instruction-col">
                         <h4>{step.titleEn}</h4>
                         <p>{step.descEn}</p>
                       </div>
-                    )}
-                    {langMode !== "en" && (
+                    ) : (
                       <div className="instruction-col ar-col">
                         <h4>{step.titleAr}</h4>
                         <p>{step.descAr}</p>
@@ -1650,19 +1617,15 @@ export function App() {
                   padding: "0.75rem 1rem",
                   fontSize: "0.78rem",
                   color: "#bae6fd",
-                  display: "grid",
-                  gridTemplateColumns: langMode === "bi" ? "1fr 1fr" : "1fr",
-                  gap: "0.85rem",
                 }}
               >
-                {langMode !== "ar" && (
+                {langMode === "en" ? (
                   <div>
                     <strong>Tip:</strong> Hover over any button, toggle, or category in RecoPhone to
                     see a clear explanation of what it does. RecoPhone is strictly read-only on your
                     iPhone and runs 100% offline.
                   </div>
-                )}
-                {langMode !== "en" && (
+                ) : (
                   <div dir="rtl" style={{ textAlign: "right" }}>
                     <strong>نصيحة:</strong> مرّر المؤشر فوق أي زر أو خيار أو فئة داخل RecoPhone
                     لقراءة شرح وظيفته فوراً. يعمل البرنامج بوضع القراءة فقط ولا يغيّر شيئاً على

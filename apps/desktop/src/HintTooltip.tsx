@@ -23,8 +23,8 @@ export function HintTooltip({ tip, langMode, children, className }: HintTooltipP
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const tooltipW = 320;
-    const tooltipH = langMode === "bi" ? 132 : 84;
+    const tooltipW = 300;
+    const tooltipH = 84;
     const margin = 12;
 
     let left = rect.left + rect.width / 2 - tooltipW / 2;
@@ -35,7 +35,7 @@ export function HintTooltip({ tip, langMode, children, className }: HintTooltipP
     const top = above ? rect.top - 10 : rect.bottom + 10;
 
     setPos({ top, left, above });
-  }, [langMode]);
+  }, []);
 
   const handleEnter = () => {
     if (timerRef.current) window.clearTimeout(timerRef.current);
@@ -59,6 +59,8 @@ export function HintTooltip({ tip, langMode, children, className }: HintTooltipP
     };
   }, []);
 
+  const isAr = langMode === "ar";
+
   return (
     <span
       ref={triggerRef}
@@ -77,19 +79,10 @@ export function HintTooltip({ tip, langMode, children, className }: HintTooltipP
             style={{ top: pos.top, left: pos.left }}
             role="tooltip"
           >
-            {langMode !== "ar" && (
-              <div className="hint-section" dir="ltr">
-                <div className="hint-title">{tip.title.en}</div>
-                <div className="hint-desc">{tip.desc.en}</div>
-              </div>
-            )}
-            {langMode === "bi" && <div className="hint-divider" />}
-            {langMode !== "en" && (
-              <div className="hint-section hint-ar" dir="rtl">
-                <div className="hint-title">{tip.title.ar}</div>
-                <div className="hint-desc">{tip.desc.ar}</div>
-              </div>
-            )}
+            <div className={`hint-section ${isAr ? "hint-ar" : ""}`} dir={isAr ? "rtl" : "ltr"}>
+              <div className="hint-title">{isAr ? tip.title.ar : tip.title.en}</div>
+              <div className="hint-desc">{isAr ? tip.desc.ar : tip.desc.en}</div>
+            </div>
           </div>,
           document.body
         )}

@@ -1,7 +1,7 @@
 # RecoPhone
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release v0.2.0](https://img.shields.io/badge/Release-v0.2.0-10b981.svg)](https://github.com/Faadred/RecoPhone/releases/latest)
+[![Release v0.2.1](https://img.shields.io/badge/Release-v0.2.1-10b981.svg)](https://github.com/Faadred/RecoPhone/releases/latest)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0ea5e9.svg)](https://github.com/Faadred/RecoPhone/releases/latest)
 [![Built with Rust + Tauri v2](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Tauri%20v2-orange.svg)](https://tauri.app)
 
@@ -13,14 +13,14 @@ Works with **any iPhone** over USB (or offline against existing local iTunes / A
 
 ---
 
-## Download (`v0.2.0` — Windows x64)
+## Download (`v0.2.1` — Windows x64)
 
 Download either edition from **[GitHub Releases](https://github.com/Faadred/RecoPhone/releases/latest)**:
 
 | Edition | File | Best For |
 | :--- | :--- | :--- |
-| **Installer (Setup)** | `RecoPhone-v0.2.0-Windows-x64-Setup.exe` | Standard Windows install with **English & Arabic** setup wizard, Start Menu & Desktop shortcuts, and uninstaller. |
-| **Portable (ZIP)** | `RecoPhone-v0.2.0-Windows-x64-Portable.zip` | Zero installation — extract anywhere (including a USB flash drive). Includes `RecoPhone.exe`, `recophone-cli.exe`, and `portable.txt` (stores snapshots locally in `.\RecoPhone-Vaults`). |
+| **Installer (Setup)** | `RecoPhone-v0.2.1-Windows-x64-Setup.exe` | Standard Windows install with **English & Arabic** setup wizard, Start Menu & Desktop shortcuts, and uninstaller. |
+| **Portable (ZIP)** | `RecoPhone-v0.2.1-Windows-x64-Portable.zip` | Zero installation — extract anywhere (including a USB flash drive). Includes `RecoPhone.exe`, `recophone-cli.exe`, and `portable.txt` (stores snapshots locally in `.\RecoPhone-Vaults`). |
 | **Checksums** | `SHA256SUMS.txt` | Verify download integrity via `Get-FileHash`. |
 
 > **Windows SmartScreen Note / تنبيه Windows SmartScreen:**  
@@ -28,7 +28,12 @@ Download either edition from **[GitHub Releases](https://github.com/Faadred/Reco
 
 ---
 
-## What's New in `v0.2.0`
+## What's New in `v0.2.1` (UI Update)
+
+- **Clean Single-Language UI (`EN | عربي`):** Replaced the crowded stacked bilingual (`EN + عربي`) layout with a clean **`EN | عربي`** toggle that shows **one language at a time** (**English** by default, or **Arabic** with full native RTL layout).
+- **Spacing & Alignment Polish:** Added proper button gaps on sidebar headers (`Snapshot Save Folder` / `Change`), single-column **Instructions** modal & Quick Start card, single-language hover tooltips, and `dir="ltr"` pinning for file paths so Arabic RTL mode never scrambles paths.
+
+## Features in `v0.2.0`+
 
 - **Stop / Cancel + USB Timeouts:** Safely stop running USB captures or offline scans anytime with the red **Stop / إيقاف** button, backed by per-file 20s AFC timeouts.
 - **Snapshot Save Folder Picker & Free Disk Space Indicator:** Save large USB snapshots to any drive (e.g. an external SSD/HDD) with live free-space reporting.
@@ -44,7 +49,7 @@ Download either edition from **[GitHub Releases](https://github.com/Faadred/Reco
 ## Features
 
 - **Universal iPhone Support:** Detects and names iPhone models from **iPhone 4 through iPhone 18 Pro Max & iPhone Duo** (including `iPhone 16e`, `iPhone Air`, `iPhone 17e`, `iPhone 18`, `iPhone 18 Air`, `iPhone 18 Pro`, `iPhone 18 Pro Max`, and `iPhone SE` 1st–3rd gen), with future-proof fallback labels for newer `iPhone`, `iPad`, and `iPod touch` models.
-- **Bilingual UI (`EN + عربي`):** Displays Arabic beside English across the desktop app (with an instant **`EN + عربي | EN | عربي`** switcher saved between sessions), built-in step-by-step **Instructions / التعليمات**, and hover tooltips explaining every button and control.
+- **Clean Language Switch (`EN | عربي`):** Defaults to a crisp **English** interface with an instant toggle to switch cleanly to **Arabic (RTL)** — one language at a time, never crowded — saved between sessions, plus built-in **Instructions** and hover tooltips on every control.
 - **Larger Preview & Expand Viewer:** Generously sized preview pane (scaling up to `37vw` with flex-filling media/text space) plus an **Expand Preview / تكبير المعاينة** full-window modal (`Esc` to close).
 - **Non-Destructive Folder Management:** Add custom backup folders, remove individual folders from the sidebar with **`×`**, clear the list with **Clear / مسح**, restore auto-discovered PC backups anytime, or permanently wipe RecoPhone-created temporary vaults with confirmation.
 - **Deleted Data & File Carving:**
@@ -66,7 +71,7 @@ Download either edition from **[GitHub Releases](https://github.com/Faadred/Reco
   - **مثبّت ويندوز (Installer):** معالج تثبيت يدعم العربية والإنجليزية.
   - **نسخة محمولة (Portable ZIP):** تعمل مباشرة بدون تثبيت (حتى من فلاش USB) وتخزن النسخ محلياً في `.\RecoPhone-Vaults`.
 - يدعم جميع أجهزة الآيفون من **iPhone 4 حتى iPhone 18 Pro Max و iPhone Duo** بالإضافة إلى النسخ القديمة **iOS 5–9 (`Manifest.mbdb`)**.
-- **جديد في `v0.2.0`:** زر **إيقاف** فوري، اختيار مجلد/قرص حفظ النسخ مع عرض المساحة الحرة، تخطي ألبوم الكاميرا (`/DCIM`) لفحص سريع، معاينة وتحويل صور **`.HEIC` و `.ITHMB`** إلى **`.JPG`/`.PNG`**، تصدير **`Contacts_Recovered.vcf`** و **`Calendar_Recovered.ics`** ومحادثات **`Chats_Transcript.html`**، زر حذف النسخة المؤقتة من القرص لحماية الخصوصية، وخيار **الوضع المتقدم (Deep Logical+)** لتشفير مؤقت يكشف سجل المكالمات وسفاري ثم يزيل كلمة المرور تلقائياً.
+- **جديد في `v0.2.1` (تحديث الواجهة):** تم إزالة العرض المزدوج المزدحم واستبداله بزر تبديل نظيف (**`EN | عربي`**) يعرض لغة واحدة في كل مرة (الإنجليزية افتراضياً، أو العربية باتجاه RTL كامل ومنظّم).
 
 **خطوات الاستخدام السريعة:**
 1. تأكد من تثبيت **Apple Devices** أو **iTunes** على ويندوز لتفعيل تعريف USB.
@@ -165,6 +170,12 @@ Before running `cargo build --release`, `cargo clean`, or stopping processes:
    ```powershell
    cargo test --workspace --target-dir target-dev
    ```
+
+### `v0.2.1` (`2026-12-26`) — UI Update
+- Replaced the stacked bilingual (`EN + عربي`) UI mode with a clean single-language **`EN | عربي`** switcher (defaults to **English**; auto-migrates any saved `"bi"` preference to `"en"`).
+- Added native RTL layout rules (`.rtl-shell`) for Arabic mode while keeping file paths, domains, and technical identifiers left-to-right (`.ltr-mono`).
+- Converted tooltips (`HintTooltip.tsx`), empty-state Quick Start card, and Instructions modal to clean single-language views.
+- Fixed sidebar header gap so `Change` / `Add` / `Clear` buttons never touch or overlap section titles.
 
 ### `v0.2.0` (`2026-12-26`)
 - Added **Stop / Cancel** (`AtomicBool` + `tokio::select!`) and 20s per-file AFC timeouts.
