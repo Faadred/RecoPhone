@@ -47,6 +47,7 @@ import type {
   ConnectedDevice,
   DataCategory,
   DiscoveredVault,
+  ExportFolderMode,
   ExportReport,
   ItemPreviewData,
   MuxerStatus,
@@ -167,6 +168,16 @@ function loadRemovedVaultPaths(): string[] {
   return [];
 }
 
+function loadSavedExportFolderMode(): ExportFolderMode {
+  try {
+    const saved = window.localStorage.getItem("recophone.exportFolderMode");
+    if (saved === "by_source_then_type") return "by_source_then_type";
+  } catch {
+    // ignore storage errors
+  }
+  return "by_type_then_source";
+}
+
 export function App() {
   const [langMode, setLangMode] = useState<LangMode>(loadSavedLangMode);
   const [cleanDemo, setCleanDemo] = useState<boolean>(false);
@@ -185,6 +196,9 @@ export function App() {
   const [skipDcim, setSkipDcim] = useState<boolean>(true);
   const [deepLogical, setDeepLogical] = useState<boolean>(false);
   const [convertHeic, setConvertHeic] = useState<boolean>(true);
+  const [exportFolderMode, setExportFolderMode] = useState<ExportFolderMode>(
+    loadSavedExportFolderMode
+  );
   const [vaultPendingDelete, setVaultPendingDelete] = useState<DiscoveredVault | null>(null);
 
   const [deletedOnly, setDeletedOnly] = useState<boolean>(false);
@@ -210,6 +224,15 @@ export function App() {
       // ignore storage errors
     }
   }, [langMode, cleanDemo]);
+
+  useEffect(() => {
+    if (cleanDemo) return;
+    try {
+      window.localStorage.setItem("recophone.exportFolderMode", exportFolderMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [exportFolderMode, cleanDemo]);
 
   useEffect(() => {
     if (cleanDemo) return;
@@ -607,14 +630,25 @@ export function App() {
     });
     if (typeof dest !== "string" || !dest) return;
 
+    const estBytes = itemsToExport.reduce((acc, it) => acc + (it.size_bytes || 0), 0);
     setBusy(true);
     setBanner(null);
+    setProgress({
+      phase: "export",
+      current_item: dest,
+      items_done: 0,
+      bytes_done: 0,
+      bytes_total: estBytes,
+      overall_percent: 0.5,
+      message: `${formatBi(UI_TEXT.exportStartingMsg, langMode)} (${itemsToExport.length})`,
+    });
     try {
       const rep = await invoke<ExportReport>("cmd_export_items", {
         itemIds: itemsToExport.map((i) => i.id),
         destinationDir: dest,
         password: backupPassword.trim() ? backupPassword.trim() : null,
         convertHeicToJpg: convertHeic,
+        folderMode: exportFolderMode,
       });
       const extras: string[] = [];
       if (rep.converted_photos_count > 0) {
@@ -624,14 +658,17 @@ export function App() {
       if (rep.ics_path) extras.push("Calendar_Recovered.ics");
       if (rep.chat_transcript_path) extras.push("Chats_Transcript.html");
       const extraSuffix = extras.length > 0 ? ` • Also generated: ${extras.join(", ")}` : "";
+      const errorSuffix =
+        rep.errors.length > 0 ? ` • (${rep.errors.length} skipped/errors)` : "";
       setBanner({
         kind: "success",
-        text: `Exported ${rep.exported_files_count} files + ${rep.exported_records_count} carved DB records (${formatBytes(rep.total_bytes_written)}) to ${rep.destination_dir}${extraSuffix}`,
+        text: `Exported ${rep.exported_files_count} files + ${rep.exported_records_count} carved DB records (${formatBytes(rep.total_bytes_written)}) into organized folders at ${rep.destination_dir}${extraSuffix}${errorSuffix}`,
       });
     } catch (err) {
       setBanner({ kind: "error", text: String(err) });
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   }
 
@@ -852,18 +889,33 @@ export function App() {
       {progress && (
         <div className="progress-strip">
           <div className="progress-row">
-            <span>
-              <strong>[{progress.phase.toUpperCase()}]</strong> {progress.message}
-            </span>
-            <span>
-              {progress.overall_percent >= 0 ? `${progress.overall_percent.toFixed(1)}%` : ""}
-            </span>
+            <div className="progress-msg-wrap">
+              <span className="progress-phase-pill">{progress.phase.toUpperCase()}</span>
+              <span className="progress-msg-text">{progress.message}</span>
+            </div>
+            <div className="progress-right-meta">
+              {progress.overall_percent >= 0 && (
+                <span className="progress-pct-badge">
+                  {progress.overall_percent.toFixed(1)}%
+                </span>
+              )}
+              {busy && (
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={handleCancelOperation}
+                >
+                  <Square size={11} />
+                  <BiLabel text={UI_TEXT.stopBtn} mode={langMode} inline />
+                </button>
+              )}
+            </div>
           </div>
           <div className="progress-track">
             <div
               className="progress-fill"
               style={{
-                width: `${Math.max(4, Math.min(100, progress.overall_percent || 15))}%`,
+                width: `${Math.max(2, Math.min(100, progress.overall_percent || 5))}%`,
               }}
             />
           </div>
@@ -1174,6 +1226,35 @@ export function App() {
                 <BiLabel text={UI_TEXT.convertHeicToggle} mode={langMode} />
               </label>
             </HintTooltip>
+
+            <div style={{ marginTop: "0.45rem" }}>
+              <label
+                className="vault-meta"
+                style={{ display: "block", marginBottom: 4 }}
+              >
+                <BiLabel text={UI_TEXT.exportFolderLayoutLabel} mode={langMode} />
+              </label>
+              <HintTooltip
+                tip={TOOLTIPS.exportFolderMode}
+                langMode={langMode}
+                className="hint-trigger-block"
+              >
+                <select
+                  className="input-field select-field"
+                  value={exportFolderMode}
+                  onChange={(e) =>
+                    setExportFolderMode(e.target.value as ExportFolderMode)
+                  }
+                >
+                  <option value="by_type_then_source">
+                    {formatBi(UI_TEXT.folderModeTypeThenSource, langMode)}
+                  </option>
+                  <option value="by_source_then_type">
+                    {formatBi(UI_TEXT.folderModeSourceThenType, langMode)}
+                  </option>
+                </select>
+              </HintTooltip>
+            </div>
           </div>
 
           {/* Data Categories */}

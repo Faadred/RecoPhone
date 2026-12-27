@@ -134,12 +134,24 @@ pub async fn is_usbmuxd_port_open() -> bool {
 pub async fn check_muxer_status(try_autostart: bool) -> MuxerStatus {
     let mut port_open = is_usbmuxd_port_open().await;
 
-    let (apple_installed, mut proc_running, detected_bin) = detect_windows_apple_muxer();
+    // Fast path: if TCP 127.0.0.1:27015 is already listening, usbmuxd is active—no child process probe needed!
+    let (apple_installed, mut proc_running, detected_bin) = if port_open {
+        (true, true, detect_classic_apple_muxer_path())
+    } else {
+        detect_windows_apple_muxer()
+    };
 
     if !port_open && try_autostart {
         if let Some(ref bin_path) = detected_bin {
             info!("Attempting to start Apple USB muxer daemon: {bin_path}");
-            let _ = Command::new(bin_path).spawn();
+            let mut cmd = Command::new(bin_path);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            let _ = cmd.spawn();
             tokio::time::sleep(Duration::from_millis(1500)).await;
             port_open = is_usbmuxd_port_open().await;
             if port_open {
@@ -168,20 +180,30 @@ pub async fn check_muxer_status(try_autostart: bool) -> MuxerStatus {
     }
 }
 
-fn detect_windows_apple_muxer() -> (bool, bool, Option<String>) {
+fn detect_classic_apple_muxer_path() -> Option<String> {
     #[cfg(target_os = "windows")]
     {
         let classic_path =
             r"C:\Program Files\Common Files\Apple\Mobile Device Support\AppleMobileDeviceService.exe";
         let classic_proc =
             r"C:\Program Files\Common Files\Apple\Mobile Device Support\AppleMobileDeviceProcess.exe";
-
-        let mut detected_bin: Option<String> = None;
         if Path::new(classic_path).exists() {
-            detected_bin = Some(classic_path.to_string());
-        } else if Path::new(classic_proc).exists() {
-            detected_bin = Some(classic_proc.to_string());
+            return Some(classic_path.to_string());
         }
+        if Path::new(classic_proc).exists() {
+            return Some(classic_proc.to_string());
+        }
+    }
+    None
+}
+
+fn detect_windows_apple_muxer() -> (bool, bool, Option<String>) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let mut detected_bin = detect_classic_apple_muxer_path();
 
         let ps_script = r#"
 $proc = Get-Process AppleMobileDeviceProcess, AppleMobileDeviceService, AMPDevicesAgent, usbmuxd -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -200,7 +222,15 @@ Write-Output "$installed|$procRunning|$bin"
 "#;
 
         if let Ok(out) = Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", ps_script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                ps_script,
+            ])
             .output()
         {
             let text = String::from_utf8_lossy(&out.stdout).trim().to_string();

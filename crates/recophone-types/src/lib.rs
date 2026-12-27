@@ -277,6 +277,19 @@ pub struct ScanCatalog {
     pub items: Vec<RecoveredItem>,
 }
 
+/// Folder hierarchy layout when exporting recovered files to disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFolderMode {
+    /// Media/file type folders at top level (`Images`, `Videos`, `Audio`, `Archives (ZIP)`, `Documents`),
+    /// separated inside into `Camera Roll`, `Thumbnails`, and `Apps/<AppName>`.
+    #[default]
+    ByTypeThenSource,
+    /// App / Source folders at top level (`Camera Roll`, `Apps/<AppName>`, `Files (On My iPhone)`, `Messages`),
+    /// separated inside into `Images`, `Videos`, `Audio`, `Archives (ZIP)`, and `Documents`.
+    BySourceThenType,
+}
+
 /// Result of exporting selected recovered items to disk.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportReport {

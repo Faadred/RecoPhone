@@ -1,7 +1,7 @@
 # RecoPhone
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release v0.2.1](https://img.shields.io/badge/Release-v0.2.1-10b981.svg)](https://github.com/Faadred/RecoPhone/releases/latest)
+[![Release v0.2.2](https://img.shields.io/badge/Release-v0.2.2-10b981.svg)](https://github.com/Faadred/RecoPhone/releases/latest)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0ea5e9.svg)](https://github.com/Faadred/RecoPhone/releases/latest)
 [![Built with Rust + Tauri v2](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Tauri%20v2-orange.svg)](https://tauri.app)
 
@@ -13,20 +13,33 @@ Works with **any iPhone** over USB (or offline against existing local iTunes / A
 
 ---
 
-## Download (`v0.2.1` — Windows x64)
+## Download (`v0.2.2` — Windows x64)
 
 Download either edition from **[GitHub Releases](https://github.com/Faadred/RecoPhone/releases/latest)**:
 
 | Edition | File | Best For |
 | :--- | :--- | :--- |
-| **Installer (Setup)** | `RecoPhone-v0.2.1-Windows-x64-Setup.exe` | Standard Windows install with **English & Arabic** setup wizard, Start Menu & Desktop shortcuts, and uninstaller. |
-| **Portable (ZIP)** | `RecoPhone-v0.2.1-Windows-x64-Portable.zip` | Zero installation — extract anywhere (including a USB flash drive). Includes `RecoPhone.exe`, `recophone-cli.exe`, and `portable.txt` (stores snapshots locally in `.\RecoPhone-Vaults`). |
+| **Installer (Setup)** | `RecoPhone-v0.2.2-Windows-x64-Setup.exe` | Standard Windows install with **English & Arabic** setup wizard, Start Menu & Desktop shortcuts, and uninstaller. |
+| **Portable (ZIP)** | `RecoPhone-v0.2.2-Windows-x64-Portable.zip` | Zero installation — extract anywhere (including a USB flash drive). Includes `RecoPhone.exe`, `recophone-cli.exe`, and `portable.txt` (stores snapshots locally in `.\RecoPhone-Vaults`). |
 | **Checksums** | `SHA256SUMS.txt` | Verify download integrity via `Get-FileHash`. |
 
 > **Windows SmartScreen Note / تنبيه Windows SmartScreen:**  
 > Because this is a free, unsigned open-source release, Windows Defender SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway** (**مزيد من المعلومات ← تشغيل على أي حال**), and verify the file hash against `SHA256SUMS.txt` or build directly from source below.
 
 ---
+
+## What's New in `v0.2.2` (Fast Parallel Export, App Folders & Live Progress)
+
+- **Multi-Threaded Streaming Export Engine (`20x–100x` Faster):**
+  - Caches unlocked `BackupKeyBag` keys per vault in memory instead of re-running 10M-round PBKDF2 and re-indexing `Manifest.db` per file.
+  - Parallel worker pool (`std::thread::scope`) with 1 MiB streaming file copies + in-flight `SHA-256` (zero multi-GB RAM clones on 4K videos), thread-local direct WIC `.HEIC → .JPG` encoding (no `%TEMP%` round-trip), and `O(1)` collision-free filename allocation.
+- **Smart Per-App & Media Folder Hierarchy:**
+  - Separates **`Images`**, **`Videos`**, **`Audio`**, **`Archives (ZIP)`**, and **`Documents`** and places every app's recovered media into its own named folder (e.g. `Images/Apps/WhatsApp`, `Videos/Apps/WhatsApp`, `Images/Apps/Telegram`, `Images/Camera Roll`, `Images/Camera Roll (Deleted)`, `Images/Thumbnails`).
+  - Selectable in the sidebar (**`Images / Videos → App Folders`** or **`App Folders → Images / Videos`**) and CLI (`--folder-mode by-type|by-app`).
+- **Real-Time Export Progress Bar & Stop Support:**
+  - Live progress strip during export showing completed item count, bytes written, throughput (`MB/s`), current folder/file, percentage, and instant **Stop / إيقاف** cancellation.
+- **Zero Flashing Console Popups on Windows:**
+  - USB driver preflight now fast-paths active `usbmuxd` connections (`127.0.0.1:27015`) with zero child processes and sets Win32 `CREATE_NO_WINDOW` (`0x08000000`) on fallback driver probes so no black terminal window ever flashes when opening or refreshing the app.
 
 ## What's New in `v0.2.1` (UI Update)
 
@@ -71,7 +84,8 @@ Download either edition from **[GitHub Releases](https://github.com/Faadred/Reco
   - **مثبّت ويندوز (Installer):** معالج تثبيت يدعم العربية والإنجليزية.
   - **نسخة محمولة (Portable ZIP):** تعمل مباشرة بدون تثبيت (حتى من فلاش USB) وتخزن النسخ محلياً في `.\RecoPhone-Vaults`.
 - يدعم جميع أجهزة الآيفون من **iPhone 4 حتى iPhone 18 Pro Max و iPhone Duo** بالإضافة إلى النسخ القديمة **iOS 5–9 (`Manifest.mbdb`)**.
-- **جديد في `v0.2.1` (تحديث الواجهة):** تم إزالة العرض المزدوج المزدحم واستبداله بزر تبديل نظيف (**`EN | عربي`**) يعرض لغة واحدة في كل مرة (الإنجليزية افتراضياً، أو العربية باتجاه RTL كامل ومنظّم).
+- **جديد في `v0.2.2` (تصدير فائق السرعة وتنظيم مجلدات التطبيقات):** محرك تصدير متوازي أسرع عشرات المرات مع شريط تقدّم لحظي وزر إيقاف فوري، وفصل تلقائي للصور (`Images`) والفيديوهات (`Videos`) والصوتيات والمستندات مع وضع ملفات كل تطبيق في مجلده الخاص (مثل `WhatsApp` و `Telegram` و `Safari` و `Camera Roll`).
+- **في `v0.2.1` (تحديث الواجهة):** تم إزالة العرض المزدوج المزدحم واستبداله بزر تبديل نظيف (**`EN | عربي`**) يعرض لغة واحدة في كل مرة (الإنجليزية افتراضياً، أو العربية باتجاه RTL كامل ومنظّم).
 
 **خطوات الاستخدام السريعة:**
 1. تأكد من تثبيت **Apple Devices** أو **iTunes** على ويندوز لتفعيل تعريف USB.
@@ -101,8 +115,8 @@ recophone-cli.exe triage
 # Capture a full MobileBackup2 snapshot (optional --deep-logical enables temporary encryption)
 recophone-cli.exe snapshot --deep-logical
 
-# Scan vaults and export (generates .vcf, .ics, Chats_Transcript.html, and converts .HEIC/.ITHMB)
-recophone-cli.exe scan --deleted-only --export-to .\recovered-output
+# Scan vaults and export into organized per-app folders (--folder-mode by-type or by-app)
+recophone-cli.exe scan --deleted-only --folder-mode by-type --export-to .\recovered-output
 ```
 
 ---
@@ -170,6 +184,13 @@ Before running `cargo build --release`, `cargo clean`, or stopping processes:
    ```powershell
    cargo test --workspace --target-dir target-dev
    ```
+
+### `v0.2.2` (`2026-12-27`) — Fast Parallel Export, Per-App Folders & Live Export Progress
+- Cached unlocked `BackupKeyBag` instances per vault (`load_cached_unlocked_keybag`) and bounded `.ithmb` embedded-stream scanning.
+- Replaced single-threaded `Vec<u8>` export loop with a multi-threaded `std::thread::scope` exporter (`export_recovered_items_with_progress`), 1 MiB streaming copy + in-flight `SHA-256`, thread-local direct WIC `.HEIC → .JPG` file encoding, and `O(1)` `PathAllocator` deduplication.
+- Added smart source/app folder organizer (`resolve_export_subfolder`) supporting `ByTypeThenSource` (`Images/Apps/<App>`, `Videos/Apps/<App>`, `Images/Camera Roll`) and `BySourceThenType` (`Apps/<App>/Images`, `Apps/<App>/Videos`), mapping 70+ popular iOS apps plus automatic bundle-ID humanization.
+- Wired `recophone-progress` events and `cancel_flag` into `cmd_export_items`, added an inline **Stop** button + live speed/percentage readout to `.progress-strip`, and added the localized `Export Folder Structure` selector (`EN | عربي`).
+- Eliminated flashing Windows console popups during USB driver checks via `CREATE_NO_WINDOW` (`0x08000000`) and fast-pathing open `usbmuxd` sockets.
 
 ### `v0.2.1` (`2026-12-26`) — UI Update
 - Replaced the stacked bilingual (`EN + عربي`) UI mode with a clean single-language **`EN | عربي`** switcher (defaults to **English**; auto-migrates any saved `"bi"` preference to `"en"`).

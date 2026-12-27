@@ -5,12 +5,12 @@ use recophone_device::{
     delete_recophone_vault_dir, list_connected_devices, pair_device, query_free_disk_space,
 };
 use recophone_engine::{
-    ExportOptions, ItemPreviewData, ScanOptions, export_recovered_items_with_options,
+    ExportOptions, ItemPreviewData, ScanOptions, export_recovered_items_with_progress,
     export_single_zip_member, generate_item_preview, list_all_local_vaults, run_forensic_scan,
 };
 use recophone_types::{
-    ConnectedDevice, DiscoveredVault, ExportReport, ProgressEvent, RecoveredItem, ScanCatalog,
-    VaultSourceKind,
+    ConnectedDevice, DiscoveredVault, ExportFolderMode, ExportReport, ProgressEvent, RecoveredItem,
+    ScanCatalog, VaultSourceKind,
 };
 use recophone_vault_diff::{discover_local_vaults, inspect_vault_metadata};
 use serde::Serialize;
@@ -367,11 +367,13 @@ async fn cmd_extract_zip_member(
 
 #[tauri::command]
 async fn cmd_export_items(
+    app: AppHandle,
     state: State<'_, AppState>,
     item_ids: Vec<String>,
     destination_dir: String,
     password: Option<String>,
     convert_heic_to_jpg: bool,
+    folder_mode: Option<ExportFolderMode>,
 ) -> Result<ExportReport, String> {
     let selected: Vec<RecoveredItem> = {
         let guard = state
@@ -384,17 +386,25 @@ async fn cmd_export_items(
             .collect()
     };
 
+    let cancel_flag = start_cancel_token(&state);
     let opts = ExportOptions {
         password,
         convert_heic_to_jpg,
+        folder_mode: folder_mode.unwrap_or_default(),
+        cancel_flag: Some(cancel_flag),
     };
 
-    tokio::task::spawn_blocking(move || {
-        export_recovered_items_with_options(&selected, Path::new(&destination_dir), &opts)
+    let cb = Arc::new(move |ev: ProgressEvent| {
+        let _ = app.emit("recophone-progress", ev);
+    });
+
+    let res = tokio::task::spawn_blocking(move || {
+        export_recovered_items_with_progress(&selected, Path::new(&destination_dir), &opts, cb)
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    clear_cancel_token(&state);
+    res.map_err(|e| e.to_string())
 }
 
 fn main() {

@@ -35,6 +35,22 @@ export const UI_TEXT = {
     en: "Convert .HEIC & .ITHMB to .JPG / .PNG",
     ar: "تحويل صور HEIC و ITHMB إلى JPG/PNG",
   },
+  exportFolderLayoutLabel: {
+    en: "Export Folder Structure:",
+    ar: "تنظيم مجلدات التصدير:",
+  },
+  folderModeTypeThenSource: {
+    en: "Images / Videos → App Folders",
+    ar: "مجلدات الصور والفيديو ← التطبيقات",
+  },
+  folderModeSourceThenType: {
+    en: "App Folders → Images / Videos",
+    ar: "مجلدات التطبيقات ← الصور والفيديو",
+  },
+  exportStartingMsg: {
+    en: "Starting parallel export...",
+    ar: "بدء التصدير السريع المنظّم...",
+  },
   deleteVaultTitle: {
     en: "Delete Snapshot Vault from Disk?",
     ar: "حذف مجلد النسخة نهائياً من القرص؟",
@@ -274,8 +290,8 @@ export const TOOLTIPS = {
   stopOperation: {
     title: { en: "Stop / Cancel Active Task", ar: "إيقاف العملية الحالية" },
     desc: {
-      en: "Safely stops the running USB transfer or offline scan. If Deep Logical+ set a temporary password, RecoPhone attempts to remove it automatically.",
-      ar: "يوقف النقل عبر USB أو الفحص بأمان. في حالة الوضع المتقدم يحاول إزالة كلمة المرور المؤقتة تلقائياً.",
+      en: "Safely stops the running USB transfer, offline scan, or file export. If Deep Logical+ set a temporary password, RecoPhone attempts to remove it automatically.",
+      ar: "يوقف النقل عبر USB أو الفحص أو تصدير الملفات بأمان. في حالة الوضع المتقدم يحاول إزالة كلمة المرور المؤقتة تلقائياً.",
     },
   },
   saveFolderChange: {
@@ -304,6 +320,13 @@ export const TOOLTIPS = {
     desc: {
       en: "Automatically converts exported .HEIC photos to standard .JPG and unpacks .ITHMB thumbnail packs into PNG/JPG images so they open anywhere on Windows.",
       ar: "يحوّل صور HEIC تلقائياً إلى JPG عند التصدير ويفك حزم المصغرات ITHMB إلى صور PNG/JPG قابلة للفتح على ويندوز.",
+    },
+  },
+  exportFolderMode: {
+    title: { en: "Export Folder Organization", ar: "تنظيم مجلدات التصدير" },
+    desc: {
+      en: "Separates Images, Videos, Audio, Documents, and ZIPs and puts each app's files in its own app folder (e.g. Images/Apps/WhatsApp & Videos/Apps/WhatsApp, or Apps/WhatsApp/Images & Apps/WhatsApp/Videos).",
+      ar: "يفصل الصور والفيديوهات والصوتيات والمستندات في مجلدات مستقلة ويضع ملفات كل تطبيق في مجلده الخاص بدلاً من خلط كل الملفات معاً.",
     },
   },
   deleteVaultDisk: {

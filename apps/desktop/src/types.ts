@@ -152,6 +152,8 @@ export interface ItemPreviewData {
   truncated: boolean;
 }
 
+export type ExportFolderMode = "by_type_then_source" | "by_source_then_type";
+
 export interface ExportReport {
   destination_dir: string;
   exported_files_count: number;

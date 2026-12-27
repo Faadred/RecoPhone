@@ -9,8 +9,11 @@ use recophone_types::{
     ZipEntryPreview,
 };
 use rusqlite::{Connection, OpenFlags};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Detected file format from magic bytes and/or extension.
 #[derive(Debug, Clone)]
@@ -931,6 +934,59 @@ fn is_noisy_internal_system_blob(domain: &str, relative_path: &str) -> bool {
     domain == "SystemPreferencesDomain" || domain == "WirelessDomain" || domain == "KeychainDomain"
 }
 
+type KeybagCacheKey = (PathBuf, u64, [u8; 32]);
+
+static KEYBAG_CACHE: OnceLock<Mutex<HashMap<KeybagCacheKey, Arc<recophone_crypto::BackupKeybag>>>> =
+    OnceLock::new();
+
+/// Loads and unlocks the `BackupKeyBag` for `vault_path` directly from `Manifest.plist`
+/// (without re-indexing `Manifest.db`), caching the unlocked keybag in memory so batch exports
+/// and repeated UI previews skip the 10M-round PBKDF2 derivation.
+pub fn load_cached_unlocked_keybag(
+    vault_path: &Path,
+    password: Option<&str>,
+) -> Result<Arc<recophone_crypto::BackupKeybag>> {
+    let effective_pw = recophone_manifest::resolve_effective_vault_password(vault_path, password);
+    let pw = effective_pw
+        .as_deref()
+        .context("Backup password is required to decrypt this file")?;
+
+    let manifest_plist = vault_path.join("Manifest.plist");
+    let mtime_secs = std::fs::metadata(&manifest_plist)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let mut pw_hash = [0u8; 32];
+    pw_hash.copy_from_slice(&Sha256::digest(pw.as_bytes()));
+    let cache_key = (vault_path.to_path_buf(), mtime_secs, pw_hash);
+
+    let cache = KEYBAG_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(existing) = guard.get(&cache_key) {
+            return Ok(existing.clone());
+        }
+    }
+
+    let mut bag = recophone_crypto::BackupKeybag::from_manifest_plist(&manifest_plist)?
+        .context("Could not load BackupKeyBag from Manifest.plist")?;
+    if !bag.is_unlocked() {
+        bag.unlock(pw)?;
+    }
+    let arc_bag = Arc::new(bag);
+
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 32 {
+            guard.clear();
+        }
+        guard.insert(cache_key, arc_bag.clone());
+    }
+
+    Ok(arc_bag)
+}
+
 /// Convenience helper for reading and (if encrypted) decrypting a `FileBlob` payload on demand (for preview or export).
 pub fn read_recovered_blob_bytes(item: &RecoveredItem, password: Option<&str>) -> Result<Vec<u8>> {
     let RecoveredPayload::FileBlob {
@@ -949,34 +1005,11 @@ pub fn read_recovered_blob_bytes(item: &RecoveredItem, password: Option<&str>) -
         .with_context(|| format!("Failed to read blob file {blob_path}"))?;
 
     if *is_encrypted {
-        let effective_pw = recophone_manifest::resolve_effective_vault_password(
-            std::path::Path::new(vault_path),
-            password,
-        );
         let wk_hex = wrapped_key_hex
             .as_deref()
             .context("Encrypted blob is missing wrapped per-file key")?;
         let wk = hex::decode(wk_hex)?;
-        let manifest_plist = std::path::Path::new(vault_path).join("Manifest.plist");
-        let mut bag = recophone_manifest::index_vault_readonly(
-            std::path::Path::new(vault_path),
-            effective_pw.as_deref(),
-        )
-        .ok()
-        .and_then(|v| v.keybag)
-        .or_else(|| {
-            recophone_crypto::BackupKeybag::from_manifest_plist(&manifest_plist)
-                .ok()
-                .flatten()
-        })
-        .context("Could not load BackupKeyBag from Manifest.plist")?;
-
-        if !bag.is_unlocked() {
-            let pw = effective_pw
-                .as_deref()
-                .context("Backup password is required to decrypt this file")?;
-            bag.unlock(pw)?;
-        }
+        let bag = load_cached_unlocked_keybag(Path::new(vault_path), password)?;
         return bag.decrypt_file_blob(
             &raw,
             &wk,
@@ -1166,15 +1199,25 @@ fn decode_ithmb_raw_rgb_frames(
 }
 
 /// Decodes frames from an Apple `.ithmb` thumbnail pack into standalone PNG byte buffers.
-/// Checks embedded JPEG/PNG streams first, then falls back to RGB565 / BGRA8888 slot unpacking.
+/// Checks embedded JPEG/PNG streams first (bounded window to avoid O(N^2) scans on huge raw pixel packs),
+/// then falls back to RGB565 / BGRA8888 slot unpacking.
 pub fn decode_ithmb_frames_as_png(bytes: &[u8], file_hint: &str, max_frames: usize) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
+    const MAX_STREAM_SCAN_BYTES: usize = 16 * 1024 * 1024;
+    const MAX_SINGLE_THUMB_BYTES: usize = 2 * 1024 * 1024;
+    let scan_limit = bytes.len().min(MAX_STREAM_SCAN_BYTES);
 
     // 1. Check embedded PNGs
     let mut i = 0usize;
-    while i + 8 < bytes.len() && out.len() < max_frames {
-        if bytes[i..].starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
-            if let Some(rel_end) = bytes[i..].windows(8).position(|w| w == b"IEND\xAE\x42\x60\x82") {
+    while i + 8 < scan_limit && out.len() < max_frames {
+        if bytes[i] == 0x89
+            && bytes[i..].starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        {
+            let window_end = (i + MAX_SINGLE_THUMB_BYTES).min(bytes.len());
+            if let Some(rel_end) = bytes[i..window_end]
+                .windows(8)
+                .position(|w| w == b"IEND\xAE\x42\x60\x82")
+            {
                 let end = i + rel_end + 8;
                 out.push(bytes[i..end].to_vec());
                 i = end;
@@ -1189,13 +1232,17 @@ pub fn decode_ithmb_frames_as_png(bytes: &[u8], file_hint: &str, max_frames: usi
 
     // 2. Check embedded JPEGs
     let mut j = 0usize;
-    while j + 4 < bytes.len() && out.len() < max_frames {
+    while j + 4 < scan_limit && out.len() < max_frames {
         if bytes[j] == 0xFF
             && bytes[j + 1] == 0xD8
             && bytes[j + 2] == 0xFF
             && matches!(bytes[j + 3], 0xE0 | 0xE1 | 0xDB)
         {
-            if let Some(rel_end) = bytes[j + 4..].windows(2).position(|w| w == [0xFF, 0xD9]) {
+            let window_end = (j + MAX_SINGLE_THUMB_BYTES).min(bytes.len());
+            if let Some(rel_end) = bytes[j + 4..window_end]
+                .windows(2)
+                .position(|w| w == [0xFF, 0xD9])
+            {
                 let end = j + 4 + rel_end + 2;
                 if end - j >= 512 {
                     out.push(bytes[j..end].to_vec());

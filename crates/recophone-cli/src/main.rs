@@ -5,10 +5,10 @@ use recophone_device::{
     list_connected_devices, pair_device,
 };
 use recophone_engine::{
-    ExportOptions, ScanOptions, export_recovered_items_with_options, list_all_local_vaults,
+    ExportOptions, ScanOptions, export_recovered_items_with_progress, list_all_local_vaults,
     run_forensic_scan,
 };
-use recophone_types::ProgressEvent;
+use recophone_types::{ExportFolderMode, ProgressEvent};
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::AtomicBool};
 
@@ -66,6 +66,9 @@ enum Commands {
         /// Keep raw .HEIC/.ITHMB photos without converting to .JPG/.PNG on export
         #[arg(long, default_value_t = false)]
         no_convert_heic: bool,
+        /// Folder hierarchy mode: `by-type` (Images/Apps/WhatsApp) or `by-app` (Apps/WhatsApp/Images)
+        #[arg(long, default_value = "by-type")]
+        folder_mode: String,
         /// Optional folder to export recovered files, JSON manifest, and HTML report
         #[arg(long)]
         export_to: Option<PathBuf>,
@@ -170,6 +173,7 @@ async fn main() -> Result<()> {
             password,
             deleted_only,
             no_convert_heic,
+            folder_mode,
             export_to,
         } => {
             let opts = ScanOptions {
@@ -201,11 +205,23 @@ async fn main() -> Result<()> {
 
             if let Some(dest) = export_to {
                 println!("\nExporting {} items to {}...", catalog.items.len(), dest.display());
+                let parsed_mode = match folder_mode.trim().to_ascii_lowercase().as_str() {
+                    "by-app" | "by_source_then_type" | "app" | "source" => {
+                        ExportFolderMode::BySourceThenType
+                    }
+                    _ => ExportFolderMode::ByTypeThenSource,
+                };
                 let exp_opts = ExportOptions {
                     password,
                     convert_heic_to_jpg: !no_convert_heic,
+                    folder_mode: parsed_mode,
+                    cancel_flag: None,
                 };
-                let rep = export_recovered_items_with_options(&catalog.items, &dest, &exp_opts)?;
+                let exp_cb = Arc::new(|ev: ProgressEvent| {
+                    println!("[EXPORT {:>5.1}%] {}", ev.overall_percent.max(0.0), ev.message);
+                });
+                let rep =
+                    export_recovered_items_with_progress(&catalog.items, &dest, &exp_opts, exp_cb)?;
                 println!(
                     "Export complete: {} files + {} records + {} converted photos/thumbs ({:.2} MB)\nReport  : {}\nManifest: {}",
                     rep.exported_files_count,

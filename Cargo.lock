@@ -2928,7 +2928,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "recophone-carver-files"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2938,12 +2938,13 @@ dependencies = [
  "recophone-manifest",
  "recophone-types",
  "rusqlite",
+ "sha2 0.10.9",
  "zip",
 ]
 
 [[package]]
 name = "recophone-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -2958,7 +2959,7 @@ dependencies = [
 
 [[package]]
 name = "recophone-crypto"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aes",
  "aes-kw",
@@ -2974,7 +2975,7 @@ dependencies = [
 
 [[package]]
 name = "recophone-desktop"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "recophone-device",
@@ -2991,7 +2992,7 @@ dependencies = [
 
 [[package]]
 name = "recophone-device"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3007,7 +3008,7 @@ dependencies = [
 
 [[package]]
 name = "recophone-engine"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3031,7 +3032,7 @@ dependencies = [
 
 [[package]]
 name = "recophone-manifest"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "hex",
@@ -3046,7 +3047,7 @@ dependencies = [
 
 [[package]]
 name = "recophone-sqlite-carver"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "flate2",
@@ -3058,14 +3059,14 @@ dependencies = [
 
 [[package]]
 name = "recophone-types"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "recophone-vault-diff"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "plist",
