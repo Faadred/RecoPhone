@@ -5,8 +5,9 @@ use recophone_device::{
     list_connected_devices, pair_device,
 };
 use recophone_engine::{
-    ExportOptions, ScanOptions, export_recovered_items_with_progress, list_all_local_vaults,
-    run_forensic_scan,
+    ExportOptions, ScanOptions, check_for_github_update, download_and_stage_update,
+    export_recovered_items_with_progress, list_all_local_vaults, run_forensic_scan,
+    spawn_update_installer_helper,
 };
 use recophone_types::{ExportFolderMode, ProgressEvent};
 use std::path::PathBuf;
@@ -72,6 +73,12 @@ enum Commands {
         /// Optional folder to export recovered files, JSON manifest, and HTML report
         #[arg(long)]
         export_to: Option<PathBuf>,
+    },
+    /// Check GitHub Releases for a newer RecoPhone version and optionally self-update
+    Update {
+        /// Only check and display release info without downloading or installing
+        #[arg(long, default_value_t = false)]
+        check: bool,
     },
 }
 
@@ -241,6 +248,53 @@ async fn main() -> Result<()> {
                     println!("Chats   : {chat}");
                 }
             }
+        }
+        Commands::Update { check } => {
+            println!("Checking GitHub Releases for RecoPhone updates...");
+            let info = check_for_github_update()?;
+            println!("Current Version : v{}", info.current_version);
+            println!("Latest Version  : v{}", info.latest_version);
+            println!(
+                "Edition         : {}",
+                if info.is_portable_install {
+                    "Portable (ZIP)"
+                } else {
+                    "Installed (NSIS Setup)"
+                }
+            );
+            println!("Release Page    : {}", info.html_url);
+
+            if !info.update_available {
+                println!("RecoPhone v{} is already up to date!", info.current_version);
+                return Ok(());
+            }
+
+            println!("\nNew update available: {}", info.release_title);
+            if let Some(name) = &info.asset_name {
+                println!(
+                    "Asset           : {name} ({:.2} MB)",
+                    info.asset_size_bytes as f64 / (1024.0 * 1024.0)
+                );
+            }
+            if check {
+                if !info.release_notes.trim().is_empty() {
+                    println!("\nRelease Notes:\n{}", info.release_notes.trim());
+                }
+                println!(
+                    "\nRun 'recophone-cli update' to download, verify SHA-256, and install automatically."
+                );
+                return Ok(());
+            }
+
+            let cb = Arc::new(|ev: ProgressEvent| {
+                println!("[UPDATE {:>5.1}%] {}", ev.overall_percent.max(0.0), ev.message);
+            });
+            let staged = download_and_stage_update(&info, None, cb)?;
+            spawn_update_installer_helper(&staged, false)?;
+            println!(
+                "Applying update to v{} in background (SHA-256 verified)...",
+                info.latest_version
+            );
         }
     }
 

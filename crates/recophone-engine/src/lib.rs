@@ -3,6 +3,14 @@
 //! Combines Live USB / AFC Snapshots, Historical PC Backup Diffing, `.zip` & Magic-Byte File Carving,
 //! Thumbnail Salvaging, and Raw SQLite WAL/Freelist Deleted-Record Carving into one searchable catalog.
 
+pub mod updater;
+
+pub use updater::{
+    GITHUB_RELEASES_PAGE, StagedUpdate, check_for_github_update, check_for_github_update_for_mode,
+    current_app_version, download_and_stage_update, is_newer_version, is_portable_installation,
+    open_release_url_in_browser, spawn_update_installer_helper,
+};
+
 use anyhow::{Context, Result, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::{DateTime, Utc};

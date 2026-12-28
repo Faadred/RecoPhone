@@ -1,7 +1,7 @@
 # RecoPhone
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release v0.2.2](https://img.shields.io/badge/Release-v0.2.2-10b981.svg)](https://github.com/Faadred/RecoPhone/releases/latest)
+[![Release v0.2.3](https://img.shields.io/badge/Release-v0.2.3-10b981.svg)](https://github.com/Faadred/RecoPhone/releases/latest)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0ea5e9.svg)](https://github.com/Faadred/RecoPhone/releases/latest)
 [![Built with Rust + Tauri v2](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Tauri%20v2-orange.svg)](https://tauri.app)
 
@@ -13,20 +13,32 @@ Works with **any iPhone** over USB (or offline against existing local iTunes / A
 
 ---
 
-## Download (`v0.2.2` — Windows x64)
+## Download (`v0.2.3` — Windows x64)
 
 Download either edition from **[GitHub Releases](https://github.com/Faadred/RecoPhone/releases/latest)**:
 
 | Edition | File | Best For |
 | :--- | :--- | :--- |
-| **Installer (Setup)** | `RecoPhone-v0.2.2-Windows-x64-Setup.exe` | Standard Windows install with **English & Arabic** setup wizard, Start Menu & Desktop shortcuts, and uninstaller. |
-| **Portable (ZIP)** | `RecoPhone-v0.2.2-Windows-x64-Portable.zip` | Zero installation — extract anywhere (including a USB flash drive). Includes `RecoPhone.exe`, `recophone-cli.exe`, and `portable.txt` (stores snapshots locally in `.\RecoPhone-Vaults`). |
+| **Installer (Setup)** | `RecoPhone-v0.2.3-Windows-x64-Setup.exe` | Standard Windows install with **English & Arabic** setup wizard, Start Menu & Desktop shortcuts, and uninstaller. |
+| **Portable (ZIP)** | `RecoPhone-v0.2.3-Windows-x64-Portable.zip` | Zero installation — extract anywhere (including a USB flash drive). Includes `RecoPhone.exe`, `recophone-cli.exe`, and `portable.txt` (stores snapshots locally in `.\RecoPhone-Vaults`). |
 | **Checksums** | `SHA256SUMS.txt` | Verify download integrity via `Get-FileHash`. |
 
 > **Windows SmartScreen Note / تنبيه Windows SmartScreen:**  
 > Because this is a free, unsigned open-source release, Windows Defender SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway** (**مزيد من المعلومات ← تشغيل على أي حال**), and verify the file hash against `SHA256SUMS.txt` or build directly from source below.
 
 ---
+
+## What's New in `v0.2.3` (Built-In Auto-Update, Exact Vault Sizes & Encryption Indicator)
+
+- **Built-In Update Checker & One-Click Self-Updater (Desktop & CLI):**
+  - Silently checks GitHub Releases on launch (offline-safe: zero popups when offline) plus a manual **Check Update / التحديثات** button and version pill (`v0.2.3`) in the header.
+  - Shows a clear **Update Available** banner and **What's New** modal (`EN | عربي`) with **Update & Restart Now** — downloads the matching Installer (`.exe`) or Portable (`.zip`) over native Windows WinHTTP, verifies **`SHA-256`** against `SHA256SUMS.txt`, and installs/swaps binaries cleanly (preserving `portable.txt` and `RecoPhone-Vaults`).
+  - Also available in the CLI via `recophone-cli.exe update --check` or `recophone-cli.exe update`.
+- **Exact Vault Size Calculation (`80+ GB` / `100,000+` Files):**
+  - Fixed the `25,000`-file cutoff in `estimate_dir_size_fast()` by summing exact file sizes via Windows `std::fs::read_dir` metadata (`WIN32_FIND_DATAW`), so large snapshots now display their true disk size instantly.
+- **Clear iOS Backup Encryption Indicator & Durable Temp Password Logs:**
+  - Displays a live **🔒 iOS Backup Encryption is ON on this iPhone** badge (with tooltip explaining how to scan or safely reset a forgotten backup password without losing photos/data) whenever a connected iPhone reports `WillEncrypt = true`.
+  - Records Deep Logical+ temporary password history in per-UDID append-only logs (`DEEP_LOGICAL_PASSWORDS_<UDID>.log`) so multi-device sessions never overwrite each other, with automatic recovery fallback if a session ended unexpectedly.
 
 ## What's New in `v0.2.2` (Fast Parallel Export, App Folders & Live Progress)
 
@@ -84,7 +96,8 @@ Download either edition from **[GitHub Releases](https://github.com/Faadred/Reco
   - **مثبّت ويندوز (Installer):** معالج تثبيت يدعم العربية والإنجليزية.
   - **نسخة محمولة (Portable ZIP):** تعمل مباشرة بدون تثبيت (حتى من فلاش USB) وتخزن النسخ محلياً في `.\RecoPhone-Vaults`.
 - يدعم جميع أجهزة الآيفون من **iPhone 4 حتى iPhone 18 Pro Max و iPhone Duo** بالإضافة إلى النسخ القديمة **iOS 5–9 (`Manifest.mbdb`)**.
-- **جديد في `v0.2.2` (تصدير فائق السرعة وتنظيم مجلدات التطبيقات):** محرك تصدير متوازي أسرع عشرات المرات مع شريط تقدّم لحظي وزر إيقاف فوري، وفصل تلقائي للصور (`Images`) والفيديوهات (`Videos`) والصوتيات والمستندات مع وضع ملفات كل تطبيق في مجلده الخاص (مثل `WhatsApp` و `Telegram` و `Safari` و `Camera Roll`).
+- **جديد في `v0.2.3` (فحص وتحديث تلقائي من داخل البرنامج):** يتحقق RecoPhone تلقائياً من وجود إصدار أحدث على GitHub ويظهر شريط تحديث مع زر **تحديث الآن** لتنزيل التحديث والتحقق من بصمة `SHA-256` وتثبيته وإعادة تشغيل البرنامج بضغطة واحدة دون الحاجة للذهاب إلى GitHub وإعادة التثبيت يدوياً. كما تم إصلاح حساب الحجم الفعلي للمجلدات الكبيرة (80GB+) وإضافة تنبيه واضح عند تفعيل تشفير النسخ الاحتياطي داخل الآيفون.
+- **في `v0.2.2` (تصدير فائق السرعة وتنظيم مجلدات التطبيقات):** محرك تصدير متوازي أسرع عشرات المرات مع شريط تقدّم لحظي وزر إيقاف فوري، وفصل تلقائي للصور (`Images`) والفيديوهات (`Videos`) والصوتيات والمستندات مع وضع ملفات كل تطبيق في مجلده الخاص (مثل `WhatsApp` و `Telegram` و `Safari` و `Camera Roll`).
 - **في `v0.2.1` (تحديث الواجهة):** تم إزالة العرض المزدوج المزدحم واستبداله بزر تبديل نظيف (**`EN | عربي`**) يعرض لغة واحدة في كل مرة (الإنجليزية افتراضياً، أو العربية باتجاه RTL كامل ومنظّم).
 
 **خطوات الاستخدام السريعة:**
@@ -117,6 +130,9 @@ recophone-cli.exe snapshot --deep-logical
 
 # Scan vaults and export into organized per-app folders (--folder-mode by-type or by-app)
 recophone-cli.exe scan --deleted-only --folder-mode by-type --export-to .\recovered-output
+
+# Check for updates (or remove --check to download, verify SHA-256, and update automatically)
+recophone-cli.exe update --check
 ```
 
 ---
@@ -140,8 +156,8 @@ recophone/
 │   ├── recophone-carver-files/        # .ZIP salvager, magic-byte carver, .HEIC fallback, .ithmb PNG decoder, .Trash
 │   ├── recophone-sqlite-carver/       # Raw binary SQLite3 carver (.wal, freelist, slack) + iOS Calendar/Contacts/SMS
 │   ├── recophone-vault-diff/          # Read-only local MobileSync / RecoPhone-Vaults discovery & diffing
-│   ├── recophone-engine/              # Orchestrator, WIC HEIC converter, .vcf/.ics/chat HTML & SHA-256 exporter
-│   └── recophone-cli/                 # Companion CLI (`status | pair | triage | snapshot | scan`)
+│   ├── recophone-engine/              # Orchestrator, WIC HEIC converter, .vcf/.ics/chat HTML, SHA-256 exporter & WinHTTP updater
+│   └── recophone-cli/                 # Companion CLI (`status | pair | triage | snapshot | scan | update`)
 └── apps/
     └── desktop/                       # Tauri v2 + React 18 + TypeScript + Vite desktop app
         ├── src/                       # 3-pane workbench, bilingual i18n, tooltips, Instructions & expanded preview
@@ -184,6 +200,12 @@ Before running `cargo build --release`, `cargo clean`, or stopping processes:
    ```powershell
    cargo test --workspace --target-dir target-dev
    ```
+
+### `v0.2.3` (`2026-12-28`) — Built-In Auto-Update, Exact Vault Size & Encryption UX
+- Added pure-Rust / native Windows `WinHTTP` updater (`crates/recophone-engine/src/updater.rs`) with zero extra Cargo dependencies: checks GitHub Releases `/releases/latest`, verifies `SHA-256` against `SHA256SUMS.txt`, streams updates with `recophone-progress` & cancellation, and applies NSIS (`/P /UPDATE /R`) or Portable (`portable.txt`) updates cleanly via a detached `CREATE_NO_WINDOW` helper.
+- Added silent startup update check (disabled in `RECOPHONE_CLEAN_DEMO=1`), topbar version badge + **Check Update** button, **Update Available** banner, bilingual **Update Modal** (`EN | عربي`), and CLI `update [--check]` command.
+- Replaced the `25,000`-file cap in `estimate_dir_size_fast()` (`recophone-vault-diff`) with exact `std::fs::read_dir` byte summation for 80+ GB / 100k+ file vaults (+ unit test).
+- Added durable per-UDID `DEEP_LOGICAL_PASSWORDS_<UDID>.log` tracking (`recophone-device`) with unremoved-password fallback lookup (`recophone-manifest`), plus a live **🔒 iOS Backup Encryption is ON on this iPhone** sidebar badge & tooltip (`App.tsx` / `i18n.ts`).
 
 ### `v0.2.2` (`2026-12-27`) — Fast Parallel Export, Per-App Folders & Live Export Progress
 - Cached unlocked `BackupKeyBag` instances per vault (`load_cached_unlocked_keybag`) and bounded `.ithmb` embedded-stream scanning.

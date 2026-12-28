@@ -375,6 +375,23 @@ pub fn friendly_ios_model(product_type: Option<&str>) -> String {
     }
 }
 
+/// Metadata returned when checking GitHub Releases for a newer RecoPhone version.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateCheckInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub release_title: String,
+    pub release_notes: String,
+    pub html_url: String,
+    pub published_at: Option<String>,
+    pub is_portable_install: bool,
+    pub asset_name: Option<String>,
+    pub asset_download_url: Option<String>,
+    pub asset_size_bytes: u64,
+    pub checksums_url: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::friendly_ios_model;

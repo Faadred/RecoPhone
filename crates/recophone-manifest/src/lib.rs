@@ -107,8 +107,9 @@ impl LoadedVaultVfs {
 }
 
 /// Resolves the backup password to use for a vault: explicit user-provided password first,
-/// otherwise checks `recophone_vault_meta.json` for an `auto_temp_password` recorded during
-/// Deep Logical+ temporary encryption capture.
+/// then `recophone_vault_meta.json` (`auto_temp_password`) recorded during Deep Logical+ capture,
+/// and finally any unremoved (`SET` without a matching later `REMOVED_SUCCESSFULLY`) entry in
+/// durable per-UDID `DEEP_LOGICAL_PASSWORDS_<UDID>.log` files in the parent vault root(s).
 pub fn resolve_effective_vault_password(
     vault_dir: &Path,
     password: Option<&str>,
@@ -130,7 +131,47 @@ pub fn resolve_effective_vault_password(
             }
         }
     }
+    if let Some(udid) = vault_dir.file_name().and_then(|s| s.to_str()) {
+        let log_name = format!("DEEP_LOGICAL_PASSWORDS_{udid}.log");
+        for ancestor in [vault_dir.parent(), vault_dir.parent().and_then(|p| p.parent())]
+            .into_iter()
+            .flatten()
+        {
+            let log_path = ancestor.join(&log_name);
+            if log_path.is_file() {
+                if let Ok(content) = std::fs::read_to_string(&log_path) {
+                    if let Some(pw) = find_unremoved_temp_password(&content) {
+                        return Some(pw);
+                    }
+                }
+            }
+        }
+    }
     None
+}
+
+fn find_unremoved_temp_password(log_content: &str) -> Option<String> {
+    let mut pending: Vec<String> = Vec::new();
+    for line in log_content.lines() {
+        let trimmed = line.trim();
+        let Some(pw_idx) = trimmed.find("password=") else {
+            continue;
+        };
+        let pw = trimmed[pw_idx + "password=".len()..]
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim();
+        if pw.is_empty() {
+            continue;
+        }
+        if trimmed.contains("] SET ") {
+            pending.push(pw.to_string());
+        } else if trimmed.contains("] REMOVED_SUCCESSFULLY ") {
+            pending.retain(|p| p != pw);
+        }
+    }
+    pending.pop()
 }
 
 /// Indexes a vault directory (MobileBackup2 snapshot, legacy iOS 5-9 Manifest.mbdb backup,

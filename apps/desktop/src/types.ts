@@ -168,6 +168,21 @@ export interface ExportReport {
   errors: string[];
 }
 
+export interface UpdateCheckInfo {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_title: string;
+  release_notes: string;
+  html_url: string;
+  published_at: string | null;
+  is_portable_install: boolean;
+  asset_name: string | null;
+  asset_download_url: string | null;
+  asset_size_bytes: number;
+  checksums_url: string | null;
+}
+
 export interface SystemStatusResponse {
   muxer: MuxerStatus;
   devices: ConnectedDevice[];
@@ -175,4 +190,6 @@ export interface SystemStatusResponse {
   default_vaults_root: string;
   free_disk_bytes: number;
   clean_demo?: boolean;
+  app_version?: string;
+  is_portable?: boolean;
 }

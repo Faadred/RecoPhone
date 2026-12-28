@@ -15,6 +15,38 @@ export interface TooltipInfo {
 export const UI_TEXT = {
   // Topbar
   instructions: { en: "Instructions", ar: "التعليمات" },
+  checkUpdates: { en: "Check Update", ar: "التحديثات" },
+  checkingUpdates: { en: "Checking...", ar: "جاري التحقق..." },
+  updateAvailableBtn: { en: "Update", ar: "تحديث" },
+  updateBannerTitle: { en: "New update available", ar: "يتوفر تحديث جديد" },
+  updateNowBtn: { en: "Update Now", ar: "تحديث الآن" },
+  whatsNewBtn: { en: "What's New", ar: "الجديد" },
+  laterBtn: { en: "Later", ar: "لاحقاً" },
+  updateModalTitle: { en: "RecoPhone Update", ar: "تحديث RecoPhone" },
+  currentVersionLabel: { en: "Current Version", ar: "الإصدار الحالي" },
+  latestVersionLabel: { en: "Latest Version", ar: "أحدث إصدار" },
+  editionInstaller: { en: "Windows Installer", ar: "مثبّت ويندوز" },
+  editionPortable: { en: "Portable ZIP", ar: "نسخة محمولة" },
+  sha256VerifiedBadge: { en: "SHA-256 Verified", ar: "موثّق ببصمة SHA-256" },
+  releaseNotesLabel: { en: "Release Notes / What's New", ar: "ملاحظات الإصدار / ما الجديد" },
+  updateAndRestartBtn: {
+    en: "Update & Restart Now",
+    ar: "التحديث وإعادة التشغيل الآن",
+  },
+  updatingInProgressBtn: {
+    en: "Downloading & Installing...",
+    ar: "جاري التنزيل والتثبيت...",
+  },
+  viewOnGithubBtn: { en: "View on GitHub", ar: "عرض على GitHub" },
+  upToDateMsg: { en: "You're up to date", ar: "أنت على أحدث إصدار" },
+  updateOfflineMsg: {
+    en: "Could not check for updates (offline or GitHub unreachable).",
+    ar: "تعذر التحقق من التحديثات (لا يوجد اتصال أو GitHub غير متاح).",
+  },
+  updateRestartingMsg: {
+    en: "Verified update downloaded! Restarting to apply...",
+    ar: "تم التحقق من التحديث وتنزيله! جاري إعادة التشغيل للتثبيت...",
+  },
   refreshUsb: { en: "Refresh USB", ar: "تحديث USB" },
   quickTriage: { en: "Quick USB Triage", ar: "فحص سريع" },
   captureSnapshot: { en: "Capture Full Snapshot", ar: "نسخة كاملة USB" },
@@ -78,6 +110,10 @@ export const UI_TEXT = {
   needsTrust: { en: "Needs Trust", ar: "يحتاج وثوق" },
   pairAndTrust: { en: "Pair & Trust iPhone", ar: "إقران والوثوق بالآيفون" },
   usedStorage: { en: "Used Storage", ar: "المساحة المستخدمة" },
+  deviceBackupEncryptedBadge: {
+    en: "🔒 iOS Backup Encryption is ON on this iPhone",
+    ar: "🔒 تشفير النسخ الاحتياطي مفعّل داخل إعدادات الآيفون",
+  },
 
   snapshotsTitle: { en: "Snapshots & PC Vaults", ar: "النسخ والمحفوظات" },
   addFolder: { en: "Add", ar: "إضافة" },
@@ -217,6 +253,13 @@ export const TOOLTIPS = {
       ar: "افتح خطوات الاستخدام التفصيلية لتوصيل الآيفون وأخذ نسخة آمنة واستعادة الملفات المحذوفة.",
     },
   },
+  checkUpdates: {
+    title: { en: "Check for Updates", ar: "التحقق من التحديثات" },
+    desc: {
+      en: "Checks GitHub Releases for newer versions and lets you update & restart in one click with SHA-256 verification — no need to manually download or reinstall.",
+      ar: "يتحقق من إصدارات GitHub الجديدة ويتيح لك التحديث وإعادة التشغيل بضغطة واحدة مع فحص SHA-256 دون الحاجة لإعادة التثبيت يدوياً.",
+    },
+  },
   statusPill: {
     title: { en: "USB Connection Status", ar: "حالة اتصال USB" },
     desc: {
@@ -257,6 +300,16 @@ export const TOOLTIPS = {
     desc: {
       en: "Sends the 'Trust This Computer?' request to your iPhone. Unlock your screen, tap Trust, and enter your passcode.",
       ar: "يرسل طلب «الوثوق بهذا الكمبيوتر» للآيفون. افتح الشاشة واضغط وثوق وأدخل رمز الدخول.",
+    },
+  },
+  deviceEncryptedInfo: {
+    title: {
+      en: "Why Does My iPhone Say Encrypted?",
+      ar: "لماذا يظهر أن النسخة مشفرة؟",
+    },
+    desc: {
+      en: "iOS currently has 'Encrypt Local Backup' saved ON inside this iPhone (from iTunes, Apple Devices, iMazing, or a work profile), so iOS automatically encrypts every USB backup. Enter that backup password below to scan—or to remove a forgotten backup password on your iPhone without losing any photos/data, go to: Settings → General → Transfer or Reset iPhone → Reset → Reset All Settings.",
+      ar: "خيار «تشفير النسخ الاحتياطي» محفوظ ومفعّل داخل نظام iOS في هذا الآيفون مسبقاً (من iTunes أو Apple Devices أو غيره)، لذلك يقوم الآيفون بتشفير أي نسخة USB تلقائياً. أدخل كلمة مرور النسخة بالأسفل للفحص، أو لإلغاء كلمة مرور منسية بدون حذف أي صور أو بيانات من الهاتف افتح: الإعدادات ← عام ← نقل أو إعادة تعيين الآيفون ← إعادة تعيين ← إعادة تعيين جميع الإعدادات.",
     },
   },
   addVault: {

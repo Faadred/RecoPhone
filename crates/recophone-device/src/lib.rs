@@ -934,23 +934,30 @@ pub async fn capture_usb_snapshot(
 
     let mut temp_pw_opt: Option<String> = None;
     let pw_log_session = session_root.join("DEEP_LOGICAL_TEMP_PASSWORD.txt");
-    let pw_log_root = output_root.join("DEEP_LOGICAL_LAST_TEMP_PASSWORD.txt");
+    let per_udid_log_name = format!("DEEP_LOGICAL_PASSWORDS_{}.log", target.udid);
+    let pw_log_udid_out = output_root.join(&per_udid_log_name);
+    let pw_log_udid_default = default_vaults_root().join(&per_udid_log_name);
 
     if enable_deep_logical_encryption && target.backup_encrypted == Some(false) {
         let short_id = Uuid::new_v4().simple().to_string();
         let temp_pw = format!("Reco{}", &short_id[..8]);
+        let now_rfc = Utc::now().to_rfc3339();
         let recovery_note = format!(
             "RecoPhone Deep Logical+ Temporary Backup Password\n\
              UDID: {}\n\
              Started: {}\n\
              TemporaryPassword: {}\n\
              Status: PENDING_REMOVAL (RecoPhone will automatically remove this password when the snapshot finishes.)\n",
-            target.udid,
-            Utc::now().to_rfc3339(),
-            temp_pw
+            target.udid, now_rfc, temp_pw
         );
         tokio::fs::write(&pw_log_session, &recovery_note).await?;
-        let _ = tokio::fs::write(&pw_log_root, &recovery_note).await;
+
+        // Append to per-UDID durable log (never overwritten or deleted by other devices!)
+        let log_line = format!("[{now_rfc}] SET udid={} password={temp_pw}\n", target.udid);
+        append_text_best_effort(&pw_log_udid_out, &log_line);
+        if pw_log_udid_default != pw_log_udid_out {
+            append_text_best_effort(&pw_log_udid_default, &log_line);
+        }
 
         (on_progress)(ProgressEvent {
             phase: "deep_logical".to_string(),
@@ -1066,16 +1073,23 @@ pub async fn capture_usb_snapshot(
 
         match remove_res {
             Ok(()) => {
+                let now_done = Utc::now().to_rfc3339();
                 let done_note = format!(
                     "RecoPhone Deep Logical+ Temporary Backup Password\n\
                      UDID: {}\n\
                      Completed: {}\n\
                      Status: REMOVED_SUCCESSFULLY\n",
-                    target.udid,
-                    Utc::now().to_rfc3339()
+                    target.udid, now_done
                 );
                 let _ = tokio::fs::write(&pw_log_session, done_note).await;
-                let _ = tokio::fs::remove_file(&pw_log_root).await;
+                let done_line = format!(
+                    "[{now_done}] REMOVED_SUCCESSFULLY udid={} password={temp_pw}\n",
+                    target.udid
+                );
+                append_text_best_effort(&pw_log_udid_out, &done_line);
+                if pw_log_udid_default != pw_log_udid_out {
+                    append_text_best_effort(&pw_log_udid_default, &done_line);
+                }
             }
             Err(e) => {
                 let warn_msg = format!(
@@ -1168,5 +1182,18 @@ fn select_target_device<'a>(
             .find(|d| d.udid.eq_ignore_ascii_case(u))
             .with_context(|| format!("Connected device with UDID '{u}' not found")),
         None => Ok(&devices[0]),
+    }
+}
+
+fn append_text_best_effort(path: &Path, line: &str) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = f.write_all(line.as_bytes());
     }
 }

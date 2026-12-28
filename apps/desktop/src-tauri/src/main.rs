@@ -5,12 +5,15 @@ use recophone_device::{
     delete_recophone_vault_dir, list_connected_devices, pair_device, query_free_disk_space,
 };
 use recophone_engine::{
-    ExportOptions, ItemPreviewData, ScanOptions, export_recovered_items_with_progress,
-    export_single_zip_member, generate_item_preview, list_all_local_vaults, run_forensic_scan,
+    ExportOptions, GITHUB_RELEASES_PAGE, ItemPreviewData, ScanOptions, check_for_github_update,
+    current_app_version, download_and_stage_update, export_recovered_items_with_progress,
+    export_single_zip_member, generate_item_preview, is_portable_installation,
+    list_all_local_vaults, open_release_url_in_browser, run_forensic_scan,
+    spawn_update_installer_helper,
 };
 use recophone_types::{
     ConnectedDevice, DiscoveredVault, ExportFolderMode, ExportReport, ProgressEvent, RecoveredItem,
-    ScanCatalog, VaultSourceKind,
+    ScanCatalog, UpdateCheckInfo, VaultSourceKind,
 };
 use recophone_vault_diff::{discover_local_vaults, inspect_vault_metadata};
 use serde::Serialize;
@@ -52,6 +55,8 @@ struct SystemStatusResponse {
     default_vaults_root: String,
     free_disk_bytes: u64,
     clean_demo: bool,
+    app_version: String,
+    is_portable: bool,
 }
 
 #[tauri::command]
@@ -111,6 +116,8 @@ async fn cmd_check_status(
         default_vaults_root: default_root.to_string_lossy().to_string(),
         free_disk_bytes,
         clean_demo,
+        app_version: current_app_version().to_string(),
+        is_portable: is_portable_installation(),
     })
 }
 
@@ -407,6 +414,65 @@ async fn cmd_export_items(
     res.map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn cmd_check_update() -> Result<UpdateCheckInfo, String> {
+    tokio::task::spawn_blocking(check_for_github_update)
+        .await
+        .map_err(|e| format!("Update check task failed: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    update_info: UpdateCheckInfo,
+) -> Result<(), String> {
+    {
+        let guard = state
+            .active_cancel
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        if guard.is_some() {
+            return Err(
+                "Please wait for the active scan, snapshot, or export to finish before updating."
+                    .to_string(),
+            );
+        }
+    }
+
+    let cancel_flag = start_cancel_token(&state);
+    let app_for_progress = app.clone();
+    let cb = Arc::new(move |ev: ProgressEvent| {
+        let _ = app_for_progress.emit("recophone-progress", ev);
+    });
+
+    let staged_res = tokio::task::spawn_blocking(move || {
+        download_and_stage_update(&update_info, Some(cancel_flag.as_ref()), cb)
+    })
+    .await
+    .map_err(|e| format!("Update download task failed: {e}"));
+    clear_cancel_token(&state);
+
+    let staged = staged_res?.map_err(|e| e.to_string())?;
+    spawn_update_installer_helper(&staged, true).map_err(|e| e.to_string())?;
+
+    // Give the IPC reply a moment to reach the frontend before exiting so the installer can swap binaries.
+    let app_to_exit = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        app_to_exit.exit(0);
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn cmd_open_release_page(url: Option<String>) -> Result<(), String> {
+    let target = url.unwrap_or_else(|| GITHUB_RELEASES_PAGE.to_string());
+    open_release_url_in_browser(&target).map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -426,6 +492,9 @@ fn main() {
             cmd_preview_item,
             cmd_extract_zip_member,
             cmd_export_items,
+            cmd_check_update,
+            cmd_install_update,
+            cmd_open_release_page,
         ])
         .run(tauri::generate_context!())
         .expect("error while running RecoPhone desktop application");

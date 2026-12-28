@@ -4,9 +4,11 @@ import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   Archive,
+  ArrowUpCircle,
   CheckSquare,
   Database,
   Download,
+  ExternalLink,
   FileArchive,
   FileText,
   FolderPlus,
@@ -23,6 +25,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Square,
@@ -56,6 +59,7 @@ import type {
   RecoveryOrigin,
   ScanCatalog,
   SystemStatusResponse,
+  UpdateCheckInfo,
 } from "./types";
 
 type CategoryFilterKey = "all" | "on_my_iphone" | DataCategory;
@@ -101,6 +105,10 @@ function formatBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
   const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   return `${(bytes / Math.pow(1024, idx)).toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+}
+
+function isPortableLabel(isPortable: boolean, mode: LangMode): string {
+  return formatBi(isPortable ? UI_TEXT.editionPortable : UI_TEXT.editionInstaller, mode);
 }
 
 function formatDate(ts: number | null): string {
@@ -181,6 +189,12 @@ function loadSavedExportFolderMode(): ExportFolderMode {
 export function App() {
   const [langMode, setLangMode] = useState<LangMode>(loadSavedLangMode);
   const [cleanDemo, setCleanDemo] = useState<boolean>(false);
+  const [appVersion, setAppVersion] = useState<string>("0.2.3");
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [updatingApp, setUpdatingApp] = useState<boolean>(false);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState<boolean>(false);
+  const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
   const [removedVaultPaths, setRemovedVaultPaths] = useState<string[]>(loadRemovedVaultPaths);
   const [showInstructions, setShowInstructions] = useState<boolean>(false);
   const [expandedPreview, setExpandedPreview] = useState<boolean>(false);
@@ -249,11 +263,14 @@ export function App() {
         setExpandedPreview(false);
         setShowInstructions(false);
         setVaultPendingDelete(null);
+        if (!updatingApp) {
+          setShowUpdateModal(false);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [updatingApp]);
 
   useEffect(() => {
     let unlistenFn: (() => void) | null = null;
@@ -281,6 +298,14 @@ export function App() {
       if (res.clean_demo) {
         setCleanDemo(true);
         setLangMode("en");
+      }
+      if (res.app_version) {
+        setAppVersion(res.app_version);
+      }
+      if (initial && !res.clean_demo) {
+        window.setTimeout(() => {
+          void handleCheckUpdates(false);
+        }, 1200);
       }
       if (typeof res.free_disk_bytes === "number") {
         setFreeDiskBytes(res.free_disk_bytes);
@@ -335,6 +360,69 @@ export function App() {
   async function handleCancelOperation() {
     try {
       await invoke("cmd_cancel_operation");
+    } catch (err) {
+      setBanner({ kind: "error", text: String(err) });
+    }
+  }
+
+  async function handleCheckUpdates(manual = true) {
+    if (checkingUpdate || updatingApp) return;
+    setCheckingUpdate(true);
+    try {
+      const info = await invoke<UpdateCheckInfo>("cmd_check_update");
+      setUpdateInfo(info);
+      if (info.update_available) {
+        setUpdateBannerDismissed(false);
+        if (manual) setShowUpdateModal(true);
+      } else if (manual) {
+        setBanner({
+          kind: "success",
+          text: `${formatBi(UI_TEXT.upToDateMsg, langMode)} (v${info.current_version}).`,
+        });
+      }
+    } catch {
+      if (manual) {
+        setBanner({
+          kind: "error",
+          text: formatBi(UI_TEXT.updateOfflineMsg, langMode),
+        });
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
+
+  async function handleInstallUpdate() {
+    if (!updateInfo || !updateInfo.asset_download_url || updatingApp) return;
+    setUpdatingApp(true);
+    setBusy(true);
+    setBanner(null);
+    setProgress({
+      phase: "update",
+      current_item: updateInfo.asset_name ?? null,
+      items_done: 0,
+      bytes_done: 0,
+      bytes_total: updateInfo.asset_size_bytes || 0,
+      overall_percent: 1.0,
+      message: `${formatBi(UI_TEXT.updatingInProgressBtn, langMode)} (v${updateInfo.latest_version})`,
+    });
+    try {
+      await invoke("cmd_install_update", { updateInfo });
+      setBanner({
+        kind: "success",
+        text: formatBi(UI_TEXT.updateRestartingMsg, langMode),
+      });
+    } catch (err) {
+      setBanner({ kind: "error", text: String(err) });
+      setUpdatingApp(false);
+      setBusy(false);
+      setProgress(null);
+    }
+  }
+
+  async function handleOpenReleasePage(url?: string) {
+    try {
+      await invoke("cmd_open_release_page", { url: url ?? null });
     } catch (err) {
       setBanner({ kind: "error", text: String(err) });
     }
@@ -789,6 +877,7 @@ export function App() {
             <Smartphone size={21} />
           </div>
           <h1>RecoPhone</h1>
+          <span className="version-pill ltr-mono">v{appVersion}</span>
         </div>
 
         <div className="topbar-actions">
@@ -813,6 +902,29 @@ export function App() {
             <button className="btn btn-tight" onClick={() => setShowInstructions(true)}>
               <HelpCircle size={15} />
               <BiLabel text={UI_TEXT.instructions} mode={langMode} />
+            </button>
+          </HintTooltip>
+
+          <HintTooltip tip={TOOLTIPS.checkUpdates} langMode={langMode}>
+            <button
+              className={`btn btn-tight ${updateInfo?.update_available ? "btn-update-ready" : ""}`}
+              disabled={checkingUpdate || updatingApp}
+              onClick={() => {
+                if (updateInfo?.update_available) {
+                  setShowUpdateModal(true);
+                } else {
+                  void handleCheckUpdates(true);
+                }
+              }}
+            >
+              <ArrowUpCircle size={15} />
+              <span>
+                {checkingUpdate
+                  ? formatBi(UI_TEXT.checkingUpdates, langMode)
+                  : updateInfo?.update_available
+                  ? `${formatBi(UI_TEXT.updateAvailableBtn, langMode)} v${updateInfo.latest_version}`
+                  : formatBi(UI_TEXT.checkUpdates, langMode)}
+              </span>
             </button>
           </HintTooltip>
 
@@ -884,6 +996,51 @@ export function App() {
           )}
         </div>
       </header>
+
+      {/* Update Available Banner */}
+      {updateInfo?.update_available && !updateBannerDismissed && (
+        <div className="update-banner">
+          <div className="update-banner-left">
+            <ArrowUpCircle size={17} color="#34d399" />
+            <span>
+              <strong>
+                {formatBi(UI_TEXT.updateBannerTitle, langMode)}: v{updateInfo.latest_version}
+              </strong>{" "}
+              ({isPortableLabel(updateInfo.is_portable_install, langMode)}
+              {updateInfo.asset_size_bytes > 0
+                ? ` • ${formatBytes(updateInfo.asset_size_bytes)}`
+                : ""}
+              )
+            </span>
+          </div>
+          <div className="update-banner-actions">
+            {updateInfo.asset_download_url && (
+              <button
+                className="btn btn-emerald btn-sm"
+                disabled={busy || updatingApp}
+                onClick={() => void handleInstallUpdate()}
+              >
+                <Download size={13} />
+                <BiLabel
+                  text={updatingApp ? UI_TEXT.updatingInProgressBtn : UI_TEXT.updateNowBtn}
+                  mode={langMode}
+                  inline
+                />
+              </button>
+            )}
+            <button className="btn btn-sm" onClick={() => setShowUpdateModal(true)}>
+              <BiLabel text={UI_TEXT.whatsNewBtn} mode={langMode} inline />
+            </button>
+            <button
+              className="btn btn-sm"
+              disabled={updatingApp}
+              onClick={() => setUpdateBannerDismissed(true)}
+            >
+              <BiLabel text={UI_TEXT.laterBtn} mode={langMode} inline />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Live Streaming Progress Bar */}
       {progress && (
@@ -970,6 +1127,29 @@ export function App() {
                       {formatBi(UI_TEXT.usedStorage, langMode)}: ~
                       {formatBytes(dev.total_capacity_bytes - dev.free_capacity_bytes)}
                     </div>
+                  )}
+                  {dev.backup_encrypted === true && (
+                    <HintTooltip
+                      tip={TOOLTIPS.deviceEncryptedInfo}
+                      langMode={langMode}
+                      className="hint-trigger-block"
+                    >
+                      <div
+                        style={{
+                          marginTop: "0.25rem",
+                          padding: "0.32rem 0.5rem",
+                          borderRadius: 6,
+                          background: "rgba(245, 158, 11, 0.15)",
+                          border: "1px solid rgba(245, 158, 11, 0.4)",
+                          color: "#fcd34d",
+                          fontSize: "0.71rem",
+                          fontWeight: 600,
+                          width: "100%",
+                        }}
+                      >
+                        <BiLabel text={UI_TEXT.deviceBackupEncryptedBadge} mode={langMode} />
+                      </div>
+                    </HintTooltip>
                   )}
                   {!dev.is_paired && (
                     <HintTooltip
@@ -1787,6 +1967,127 @@ export function App() {
               </div>
             </div>
             <div className="expanded-preview-body">{renderPreviewContent(true)}</div>
+          </div>
+        </div>
+      )}
+
+      {/* Built-in Update Details & One-Click Self-Updater Modal */}
+      {showUpdateModal && updateInfo && (
+        <div
+          className="modal-overlay"
+          onClick={() => {
+            if (!updatingApp) setShowUpdateModal(false);
+          }}
+        >
+          <div
+            className="modal-dialog"
+            style={{ width: "min(680px, 92vw)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <ArrowUpCircle size={20} color="#34d399" />
+                <h2 style={{ fontSize: "1.02rem" }}>
+                  <BiLabel text={UI_TEXT.updateModalTitle} mode={langMode} inline />
+                </h2>
+                {updateInfo.checksums_url && (
+                  <span className="sha-badge">
+                    <ShieldCheck size={12} />
+                    <BiLabel text={UI_TEXT.sha256VerifiedBadge} mode={langMode} inline />
+                  </span>
+                )}
+              </div>
+              <button
+                className="btn btn-sm"
+                disabled={updatingApp}
+                onClick={() => setShowUpdateModal(false)}
+              >
+                <X size={14} />
+                <BiLabel text={UI_TEXT.close} mode={langMode} inline />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="update-meta-grid">
+                <div className="update-stat-card">
+                  <span className="update-stat-label">
+                    <BiLabel text={UI_TEXT.currentVersionLabel} mode={langMode} inline />
+                  </span>
+                  <span className="update-stat-value ltr-mono">v{updateInfo.current_version}</span>
+                </div>
+                <div className="update-stat-card">
+                  <span className="update-stat-label">
+                    <BiLabel text={UI_TEXT.latestVersionLabel} mode={langMode} inline />
+                  </span>
+                  <span className="update-stat-value ltr-mono" style={{ color: "#34d399" }}>
+                    v{updateInfo.latest_version}
+                  </span>
+                </div>
+                <div className="update-stat-card">
+                  <span className="update-stat-label">
+                    {isPortableLabel(updateInfo.is_portable_install, langMode)}
+                  </span>
+                  <span className="update-stat-value ltr-mono">
+                    {updateInfo.asset_size_bytes > 0
+                      ? formatBytes(updateInfo.asset_size_bytes)
+                      : "—"}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <div className="section-title">
+                  <BiLabel text={UI_TEXT.releaseNotesLabel} mode={langMode} inline />
+                </div>
+                <div className="update-notes-box ltr-mono">
+                  {updateInfo.release_notes.trim() || updateInfo.release_title}
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 10,
+                  flexWrap: "wrap",
+                }}
+              >
+                <button
+                  className="btn btn-sm"
+                  onClick={() => void handleOpenReleasePage(updateInfo.html_url)}
+                >
+                  <ExternalLink size={13} />
+                  <BiLabel text={UI_TEXT.viewOnGithubBtn} mode={langMode} inline />
+                </button>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button
+                    className="btn btn-sm"
+                    disabled={updatingApp}
+                    onClick={() => setShowUpdateModal(false)}
+                  >
+                    <BiLabel text={UI_TEXT.laterBtn} mode={langMode} inline />
+                  </button>
+                  {updateInfo.asset_download_url && (
+                    <button
+                      className="btn btn-emerald"
+                      disabled={busy || updatingApp}
+                      onClick={() => void handleInstallUpdate()}
+                    >
+                      <Download size={14} />
+                      <BiLabel
+                        text={
+                          updatingApp
+                            ? UI_TEXT.updatingInProgressBtn
+                            : UI_TEXT.updateAndRestartBtn
+                        }
+                        mode={langMode}
+                        inline
+                      />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}
